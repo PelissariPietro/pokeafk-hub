@@ -15,6 +15,7 @@ Pegue o `PokeAFKHub-<versão>.exe` em **Releases** e abra. Não precisa instalar
 - **Até 4 contas**, o limite do jogo por IP. Cada conta fica numa vaga (C1 a C4) com login próprio, salvo entre aberturas.
 - **Grade 2×2** ou **uma conta em destaque**. No destaque, as outras continuam abertas em segundo plano.
 - Trilho lateral fino com o ícone de cada conta. O ícone pode ser uma imagem sua (PNG, JPG, GIF animado ou WEBP), que fica só no Hub e nunca vai para o jogo.
+- Aparência **escura** (padrão, no visual do site do pokeAFK) ou **clara** (no visual do HUD claro do jogo), em Configurações. Não muda o tema do jogo, que tem o dele.
 - Configurações e Desempenho em janelas próprias. O Desempenho mostra o uso de RAM, CPU, GPU e memória de vídeo do app, e a RAM e a CPU de cada parte (o jogo de cada vaga, a GPU, o navegador).
 - **Escala do jogo**: no modo Auto, quando o quadro é pequeno (como na grade), o Hub diminui o zoom para o jogo continuar no layout de computador em vez do compacto. Também dá para fixar em 100%, 80% ou 67%.
 - Mudo por conta e "Mutar todas", recarregar, apelidos, sair da conta e remover conta.
@@ -39,7 +40,7 @@ Pegue o `PokeAFKHub-<versão>.exe` em **Releases** e abra. Não precisa instalar
 | Status | Eventos do WebView2: início e fim da navegação, queda do processo e título da página. A página inicial do site (sem login) tem título "pokeAFK · …" e o jogo tem título "pokeAFK". | `accounts.rs` (`attach_native_events`), `state.rs` (`title_status`) |
 | Permissões | As páginas do jogo não podem chamar nenhum comando do app. Só a interface local tem permissão (ACL do Tauri). | `src-tauri/capabilities/ui.json` |
 | Navegação | Dentro do quadro abrem só pokeafk.io e as telas de login do Google e do Discord (no Google, inclusive os domínios por onde ele passa para gravar o login, como accounts.google.com.br). Pop-ups de login abrem numa janela no perfil da vaga. Outros links vão para o navegador padrão. | `accounts.rs` (`allowed_in_frame`, `is_login_host`) |
-| Segundo plano | Os únicos argumentos de navegador desligam a suspensão de páginas em segundo plano, porque o jogo é idle. | `accounts.rs` (`BASE_BROWSER_ARGS`) |
+| Segundo plano | Os argumentos de navegador só mantêm os timers e a conexão das páginas em segundo plano (o jogo é idle). Contas que não estão na tela (as de fundo no modo "Uma conta" e todas com o Hub minimizado) ficam ocultas: o próprio jogo para de desenhar, como numa aba de fundo, e a caçada segue no servidor. | `accounts.rs` (`BASE_BROWSER_ARGS`, `set_shown`) |
 | Limite | O app recusa a 5ª conta. | `src-tauri/src/commands.rs` (`add_account`) |
 | Depuração | O executável de release não tem porta de depuração. Ela só existe em builds de debug, para os testes de interface. | `accounts.rs` (`browser_args`) |
 

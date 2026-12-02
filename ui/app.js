@@ -315,8 +315,8 @@
     if (rect) place(c, rect);
     c.appendChild(badge(slot, 'lg'));
     if (isNext) {
-      var art = el('span');
-      art.innerHTML = '<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#ffd36a" stroke-width="2" stroke-linecap="square" aria-hidden="true">' + PATHS.screen + '</svg>';
+      var art = el('span', 'cell-art');
+      art.innerHTML = '<svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">' + PATHS.screen + '</svg>';
       c.appendChild(art);
       var first = !state || state.accounts.length === 0;
       c.appendChild(el('h2', 'title', first ? 'Comece pela C' + slot : 'Vaga C' + slot + ' livre'));
@@ -465,6 +465,7 @@
   function render(s) {
     if (!s) return;
     state = s;
+    document.documentElement.dataset.theme = s.theme === 'claro' ? 'claro' : 'escuro';
     ensureIcons(s);
     renderRail(s);
     renderStage(s);
@@ -771,6 +772,22 @@
     if (live.settings) return;
     var d = dialogShell(dialogIcon('gear'), 'Configurações');
 
+    var look = el('section', 'section');
+    look.appendChild(el('span', 'hud section-title', 'Aparência'));
+    var themeSeg = el('div', 'segmented');
+    themeSeg.setAttribute('role', 'group');
+    themeSeg.setAttribute('aria-label', 'Aparência do Hub');
+    [['escuro', 'Escuro'], ['claro', 'Claro']].forEach(function (o) {
+      var b = el('button', 'seg', o[1]);
+      b.type = 'button';
+      b.dataset.theme = o[0];
+      b.addEventListener('click', function () { run('set_theme', { theme: o[0] }); });
+      themeSeg.appendChild(b);
+    });
+    look.appendChild(themeSeg);
+    look.appendChild(el('span', 'caption muted', 'Só a aparência do Hub. O jogo tem a dele, nas configurações do próprio jogo (HUD → Aparência).'));
+    d.form.appendChild(look);
+
     var scale = el('section', 'section');
     scale.appendChild(el('span', 'hud section-title', 'Escala do jogo'));
     var seg = el('div', 'segmented');
@@ -824,7 +841,7 @@
     d.form.appendChild(acts);
     d.form.addEventListener('submit', function (e) { e.preventDefault(); closeLayer(d.back); });
 
-    live.settings = { back: d.back, seg: seg, zoomNow: zoomNow, mute: mute, reload: reload, version: version };
+    live.settings = { back: d.back, seg: seg, themeSeg: themeSeg, zoomNow: zoomNow, mute: mute, reload: reload, version: version };
     openLayer(d.back, opener);
     refreshLive(state);
     close.focus();
@@ -886,6 +903,9 @@
     if (st) {
       Array.prototype.forEach.call(st.seg.querySelectorAll('.seg'), function (b) {
         b.setAttribute('aria-pressed', Number(b.dataset.scale) === s.gameScale ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(st.themeSeg.querySelectorAll('.seg'), function (b) {
+        b.setAttribute('aria-pressed', b.dataset.theme === (s.theme || 'escuro') ? 'true' : 'false');
       });
       st.zoomNow.textContent = zoomText(s);
       var none = s.accounts.length === 0;

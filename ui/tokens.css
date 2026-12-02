@@ -21,6 +21,34 @@
   --pixel-title: 2px 2px 0 #10183a;
   --font-pixel: "Pixel Operator", "Segoe UI", sans-serif;
   --font-sans: "Segoe UI", "Noto Sans", system-ui, -apple-system, Arial, sans-serif;
+  /* Papéis que mudam com o tema (no escuro, os valores de sempre). */
+  --on-color: #0b1630;            /* texto sobre as cores das vagas: escuro nos dois temas */
+  --select: #ffd36a;              /* marcação de seleção e destaques */
+  --blue-ink: #0b1630;            /* texto sobre o botão azul */
+  --ghost-bg: #ffffff14; --ghost-ink: #f8f8f8; --ghost-line: #ffffff55;
+  --backdrop: rgba(4, 12, 34, 0.72);
+}
+
+/* Tema claro: a paleta do HUD claro do próprio pokeAFK (variáveis --a1-* e o painel de
+   configurações do jogo). Mesmos nomes de token, outros valores. */
+:root[data-theme="claro"] {
+  --ink-900: #e4ecf7;             /* fundo do app e da área das contas */
+  --ink-800: #f7faff;             /* trilho, barras e painéis (--a1-panel) */
+  --ink-700: #e6eefb;             /* superfície elevada */
+  --glass: rgba(247, 250, 255, 0.96); --glass-hover: rgba(28, 105, 223, 0.10);
+  --line: #b4c6e8; --line-soft: #dce6f6; --edge: #0f2a63;
+  --text: #14206b; --text-soft: #2a3d8c; --text-muted: #5a6896; --white: #14206b;
+  --gold-soft: #9a6400;           /* "Carregando…" e destaques em texto, legíveis no claro */
+  --blue: #1c69df; --blue-deep: #0f45ad; --link: #1f5fd6;
+  --green: #18873a; --green-soft: #18873a; --red: #d12a2a; --red-soft: #c0262a;
+  --shadow-btn-blue: inset 0 -4px 0 #0f45ad, inset 0 3px 0 #ffffff55, 0 4px 0 #0f2a63;
+  --shadow-panel: inset 0 0 0 2px #9fc2ec, 0 6px 0 #0b2f7e1a;
+  --shadow-focus: 0 0 0 3px #3b86f0;
+  --pixel-title: none;
+  --select: #1c69df;
+  --blue-ink: #ffffff;
+  --ghost-bg: #ffffff; --ghost-ink: #1f5fd6; --ghost-line: #b4c6e8;
+  --backdrop: rgba(15, 42, 99, 0.38);
 }
 .display { font-family: var(--font-pixel); font-size: 40px; line-height: 40px; font-weight: 700; }
 .title { font-family: var(--font-pixel); font-size: 24px; line-height: 26px; font-weight: 700; }

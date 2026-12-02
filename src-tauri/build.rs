@@ -17,6 +17,7 @@ fn main() {
             "reload_all",
             "set_layout",
             "set_game_scale",
+            "set_theme",
             "focus_account",
             "set_overlay",
         ])),

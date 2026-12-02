@@ -5,7 +5,7 @@
 
 use crate::accounts;
 use crate::state::{
-    clean_nickname, icon_format, new_profile_id, valid_icon_name, AccountCfg, AppState, Layout, Shared, Snapshot, GAME_SCALES,
+    clean_nickname, icon_format, new_profile_id, valid_icon_name, AccountCfg, AppState, Layout, Shared, Snapshot, Theme, GAME_SCALES,
     ICON_MAX_BYTES, MAX_ACCOUNTS,
 };
 use tauri::{AppHandle, Manager};
@@ -103,6 +103,7 @@ pub async fn remove_account(app: AppHandle, slot: u8) -> CmdResult {
         st.runtime.remove(&slot);
         st.game_sizes.remove(&slot);
         st.zooms.remove(&slot);
+        st.shown.remove(&slot);
         if st.settings.focused == Some(slot) {
             st.settings.focused = None;
         }
@@ -248,6 +249,18 @@ pub async fn get_account_icon(app: AppHandle, slot: u8) -> CmdResult<Option<Stri
     let Ok(bytes) = std::fs::read(dir.join(name)) else { return Ok(None) };
     let Some((_, mime)) = icon_format(&bytes) else { return Ok(None) };
     Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+/// Aparência do Hub: "escuro" (padrão) ou "claro". Não muda o tema do jogo, que tem o dele.
+#[tauri::command]
+pub async fn set_theme(app: AppHandle, theme: Theme) -> CmdResult {
+    with_state(&app, |st| {
+        st.settings.theme = theme;
+        st.save_settings();
+    });
+    accounts::apply_theme(&app);
+    accounts::emit_state(&app);
+    Ok(())
 }
 
 /// Escala do jogo nos quadros: 0 = Auto (ajusta ao tamanho do quadro), ou 100, 80 ou 67 (%).

@@ -36,6 +36,16 @@ pub fn zoom_for(scale: u16, game_w: f64, game_h: f64) -> f64 {
     }
 }
 
+/// Aparência do Hub. Escuro é o padrão (o visual do site do pokeAFK); claro segue o HUD claro
+/// do jogo.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Escuro,
+    Claro,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
@@ -104,6 +114,8 @@ pub struct Settings {
     pub focused: Option<u8>,
     /// Escala do jogo nos quadros, em %: 0 = Auto (ajusta ao tamanho do quadro).
     pub game_scale: u16,
+    /// Aparência do Hub (o jogo tem a dele, nas configurações do próprio jogo).
+    pub theme: Theme,
     /// Perfis de contas removidas cuja pasta ainda não pôde ser apagada (o navegador ainda a
     /// usava). O app tenta de novo na próxima abertura.
     pub pending_profile_removals: Vec<String>,
@@ -245,6 +257,9 @@ pub struct AppState {
     pub game_sizes: HashMap<u8, (f64, f64)>,
     /// Zoom aplicado ao quadro de cada conta (1.0 = 100%).
     pub zooms: HashMap<u8, f64>,
+    /// Visibilidade aplicada a cada quadro do jogo (IsVisible do WebView2). Oculta, a página
+    /// para de desenhar mas continua conectada.
+    pub shown: HashMap<u8, bool>,
 }
 
 #[derive(Default)]
@@ -278,6 +293,7 @@ pub struct Snapshot {
     pub layout: Layout,
     pub focused: Option<u8>,
     pub game_scale: u16,
+    pub theme: Theme,
     pub overlay: bool,
     pub usage: Option<Usage>,
     pub stage: Rect,
@@ -369,6 +385,7 @@ impl AppState {
             layout: self.settings.layout,
             focused: self.focused_slot(),
             game_scale: self.settings.game_scale,
+            theme: self.settings.theme,
             overlay: self.overlay,
             usage: self.usage.clone(),
             stage: self.stage,
@@ -549,6 +566,7 @@ mod tests {
             layout: Layout::Foco,
             focused: Some(4),
             game_scale: 37,
+            theme: Theme::Claro,
             pending_profile_removals: vec![p1.clone(), "invalido".into()],
         };
         let n = normalize(s);
@@ -588,6 +606,16 @@ mod tests {
         assert!(!valid_icon_name("../x.png"));
         assert!(!valid_icon_name("abc.exe"));
         assert!(!valid_icon_name(".png"));
+    }
+
+    #[test]
+    fn tema_padrao_e_escuro() {
+        assert_eq!(Settings::default().theme, Theme::Escuro);
+        // settings.json de versões antigas (sem o campo) abre no escuro.
+        let antigo: Settings = serde_json::from_str(r#"{"layout":"grade"}"#).unwrap();
+        assert_eq!(antigo.theme, Theme::Escuro);
+        let claro: Settings = serde_json::from_str(r#"{"theme":"claro"}"#).unwrap();
+        assert_eq!(claro.theme, Theme::Claro);
     }
 
     #[test]

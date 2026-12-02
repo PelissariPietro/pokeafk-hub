@@ -29,9 +29,9 @@
 .pah-btn:active { transform: translateY(3px); box-shadow: var(--shadow-btn-pressed); }
 .pah-btn:focus-visible { outline: none; box-shadow: var(--shadow-btn-gold), var(--shadow-focus); }
 .pah-btn:disabled { filter: grayscale(0.7) brightness(0.8); cursor: not-allowed; transform: none; }
-.pah-btn--blue { background: var(--blue); color: var(--ink-900); box-shadow: var(--shadow-btn-blue); }
+.pah-btn--blue { background: var(--blue); color: var(--blue-ink); box-shadow: var(--shadow-btn-blue); }
 .pah-btn--blue:focus-visible { box-shadow: var(--shadow-btn-blue), var(--shadow-focus); }
-.pah-btn--ghost { background: #ffffff14; color: var(--white); border-color: #ffffff55; box-shadow: none; }
+.pah-btn--ghost { background: var(--ghost-bg); color: var(--ghost-ink); border-color: var(--ghost-line); box-shadow: none; }
 .pah-btn--ghost:active { box-shadow: none; }
 .pah-btn--sm { min-height: 34px; padding: 0 12px 2px; font-size: 15px; border-width: 2px; }
 .pah-btn svg { width: 18px; height: 18px; flex: none; }
@@ -51,7 +51,7 @@
 }
 .pah-icon-btn:hover { background: var(--glass-hover); color: var(--white); }
 .pah-icon-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.pah-icon-btn[aria-pressed="true"] { border-color: var(--gold-soft); color: var(--gold-soft); }
+.pah-icon-btn[aria-pressed="true"] { border-color: var(--select); color: var(--select); }
 .pah-icon-btn svg { width: 18px; height: 18px; }
 
 /* ---------- Painel ---------- */
@@ -106,7 +106,7 @@
   border: 2px solid var(--edge);
   border-radius: var(--radius-sm);
   background: var(--slot, var(--slot-1));
-  color: var(--ink-900);
+  color: var(--on-color);
   font: 700 16px/1 var(--font-pixel);
 }
 .pah-tab__text { display: flex; flex-direction: column; min-width: 0; }

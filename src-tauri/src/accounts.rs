@@ -13,7 +13,7 @@
 //! que mexem em webviews rodam fora da thread principal (comandos async ou threads próprias).
 
 use crate::layout;
-use crate::state::{profile_bytes, zoom_for, Layout, Phase, Rect, Runtime, Shared, MAX_ACCOUNTS};
+use crate::state::{profile_bytes, zoom_for, Layout, Phase, Rect, Runtime, Shared, Theme, MAX_ACCOUNTS};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
@@ -23,11 +23,14 @@ use tauri_plugin_opener::OpenerExt;
 /// Mesmos argumentos para TODAS as webviews: elas compartilham um único processo de navegador
 /// (o WebView2 recusa webviews com argumentos diferentes na mesma pasta de dados).
 ///
-/// Só desligam a suspensão e o estrangulamento de páginas em segundo plano ou cobertas por outras
-/// janelas: o pokeAFK é um jogo idle e precisa continuar rodando com o Hub minimizado. Não mudam
-/// a identificação do navegador nem escondem nada da página.
-const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling \
---disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+/// Só mantêm os timers e a conexão das páginas em segundo plano funcionando normalmente (sem o
+/// estrangulamento do navegador): o pokeAFK é um jogo idle e precisa continuar conectado com o
+/// Hub minimizado. O desenho, esse sim, para quando ninguém vê: com o Hub minimizado ou coberto
+/// por outras janelas, o navegador marca a página como oculta e o próprio jogo para de desenhar
+/// (`visibilitychange` → `sleep()`), como numa aba de fundo do Chrome; a caçada segue no
+/// servidor. Não mudam a identificação do navegador nem escondem nada da página.
+const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,IntensiveWakeUpThrottling \
+--disable-background-timer-throttling --disable-renderer-backgrounding";
 
 /// Argumentos finais. A porta de depuração (CDP) existe só em builds de depuração, para os
 /// testes automatizados da interface; o executável de release não tem essa opção.
@@ -43,8 +46,37 @@ pub fn browser_args() -> &'static str {
 }
 
 pub const GAME_URL: &str = "https://pokeafk.io/";
-/// Fundo dos quadros enquanto a página não pinta (`ink-900`).
-const BG: tauri::window::Color = tauri::window::Color(11, 22, 48, 255);
+
+/// Fundo das webviews enquanto a página não pinta (o `ink-900` de cada tema).
+pub fn background(theme: Theme) -> tauri::window::Color {
+    match theme {
+        Theme::Escuro => tauri::window::Color(11, 22, 48, 255),
+        Theme::Claro => tauri::window::Color(228, 236, 247, 255),
+    }
+}
+
+pub fn current_theme(app: &AppHandle) -> Theme {
+    let st = app.state::<Shared>();
+    let st = st.0.lock().unwrap();
+    st.settings.theme
+}
+
+/// Aplica o tema à janela (barra de título do Windows) e ao fundo das webviews já abertas.
+pub fn apply_theme(app: &AppHandle) {
+    let theme = current_theme(app);
+    if let Some(window) = app.get_window("main") {
+        let _ = window.set_theme(Some(match theme {
+            Theme::Escuro => tauri::Theme::Dark,
+            Theme::Claro => tauri::Theme::Light,
+        }));
+    }
+    for label in std::iter::once("ui".to_string()).chain((1..=MAX_ACCOUNTS).map(label_for)) {
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.set_background_color(Some(background(theme)));
+        }
+    }
+}
+
 const DEFAULT_GAME_SIZE: (f64, f64) = (960.0, 600.0);
 
 pub fn game_url() -> Url {
@@ -179,7 +211,7 @@ pub fn create_ui(app: &AppHandle) -> tauri::Result<()> {
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
     let builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
         .additional_browser_args(browser_args())
-        .background_color(BG)
+        .background_color(background(current_theme(app)))
         .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .disable_drag_drop_handler();
@@ -194,7 +226,7 @@ pub fn open_account(app: &AppHandle, slot: u8) -> tauri::Result<()> {
     if app.get_webview(&label).is_some() {
         return Ok(());
     }
-    let (profile, muted, size) = {
+    let (profile, muted, size, theme) = {
         let st = app.state::<Shared>();
         let mut st = st.0.lock().unwrap();
         let Some(acc) = st.account(slot) else { return Ok(()) };
@@ -202,7 +234,8 @@ pub fn open_account(app: &AppHandle, slot: u8) -> tauri::Result<()> {
         let muted = acc.muted;
         let size = st.game_sizes.get(&slot).copied().unwrap_or(DEFAULT_GAME_SIZE);
         st.runtime.insert(slot, Runtime { phase: Phase::Loading, load_started: Some(Instant::now()), ..Default::default() });
-        (profile, muted, size)
+        st.shown.remove(&slot); // quadro novo nasce visível
+        (profile, muted, size, st.settings.theme)
     };
     let Some(profile) = profile else { return Ok(()) };
     let Some(window) = app.get_window("main") else {
@@ -216,7 +249,7 @@ pub fn open_account(app: &AppHandle, slot: u8) -> tauri::Result<()> {
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .profile_identifier(profile)
         .additional_browser_args(browser_args())
-        .background_color(BG)
+        .background_color(background(theme))
         .on_navigation(move |url| frame_navigation_allowed(&nav_app, url))
         .on_new_window(move |url, _| {
             // Pop-up de login (Google/Discord): abre numa janela do próprio WebView2, no perfil
@@ -615,17 +648,33 @@ static LAYOUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn apply_layout(app: &AppHandle) {
     let _guard = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
     let Some(window) = app.get_window("main") else { return };
+    if window.is_minimized().unwrap_or(false) {
+        // Minimizado ninguém vê os jogos: todas as contas ficam ocultas e param de desenhar, mas
+        // continuam conectadas (a caçada segue no servidor). O WebView2 não faz isso sozinho; a
+        // documentação dele pede ao app que oculte as webviews ao minimizar.
+        let slots = {
+            let st = app.state::<Shared>();
+            let st = st.0.lock().unwrap();
+            st.slots()
+        };
+        for slot in slots {
+            if let Some(wv) = app.get_webview(&label_for(slot)) {
+                set_shown(app, slot, &wv, false);
+            }
+        }
+        return;
+    }
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
     let win_w = size.width as f64 / scale;
     let win_h = size.height as f64 / scale;
     if win_w < 200.0 || win_h < 150.0 {
-        return; // janela minimizada: mantém tudo como está (e rodando)
+        return;
     }
     if let Some(ui) = app.get_webview("ui") {
         let _ = ui.set_bounds(to_bounds(Rect { x: 0.0, y: 0.0, w: win_w, h: win_h }));
     }
 
-    let plan: Vec<(u8, Rect, f64)> = {
+    let plan: Vec<(u8, Rect, f64, bool)> = {
         let st = app.state::<Shared>();
         let mut st = st.0.lock().unwrap();
         let stage = layout::stage(win_w, win_h);
@@ -681,7 +730,11 @@ pub fn apply_layout(app: &AppHandle) {
             // O zoom acompanha o tamanho do quadro (o mesmo dentro ou fora da tela).
             let zoom = zoom_for(st.settings.game_scale, target.w, target.h);
             st.zooms.insert(slot, zoom);
-            plan.push((slot, target, zoom));
+            // Contas sem moldura (as de fundo no modo "Uma conta") ficam ocultas de verdade: o
+            // jogo para de desenhar, mas a página continua conectada. As que estão fora da tela
+            // só por um instante (carregando, diálogo aberto) continuam visíveis.
+            let visible = frames.contains_key(&slot);
+            plan.push((slot, target, zoom, visible));
         }
         st.stage = stage;
         st.frames = frames;
@@ -690,12 +743,14 @@ pub fn apply_layout(app: &AppHandle) {
         plan
     };
 
-    for (slot, rect, zoom) in plan {
+    for (slot, rect, zoom, visible) in plan {
         if let Some(wv) = app.get_webview(&label_for(slot)) {
             let _ = wv.set_bounds(to_bounds(rect));
             // Zoom nativo do WebView2 (SetZoomFactor), aplicado de fora da página. Reaplicado a
             // cada layout, porque um quadro recriado (sair da conta, erro) volta a 100%.
             let _ = wv.set_zoom(zoom);
+            // IsVisible do WebView2: oculta, a página recebe `visibilitychange` e para de desenhar.
+            set_shown(app, slot, &wv, visible);
         }
     }
     emit_state(app);
@@ -780,5 +835,22 @@ mod tests {
         assert!(is_game_url(&Url::parse("https://pokeafk.io/").unwrap()));
         assert!(!is_game_url(&Url::parse("https://accounts.google.com/").unwrap()));
         assert!(!is_game_url(&Url::parse("about:blank").unwrap()));
+    }
+}
+
+/// Mostra ou oculta o quadro do jogo (IsVisible do WebView2) só quando muda, e registra no log.
+/// Oculta, a página recebe `visibilitychange` e o jogo para de desenhar; a conexão continua.
+fn set_shown(app: &AppHandle, slot: u8, webview: &tauri::Webview, visible: bool) {
+    let changed = {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        st.shown.insert(slot, visible) != Some(visible)
+    };
+    if changed {
+        let result = if visible { webview.show() } else { webview.hide() };
+        debug_log(
+            app,
+            &format!("C{slot}: {} ({})", if visible { "visível" } else { "oculta" }, if result.is_ok() { "ok" } else { "falhou" }),
+        );
     }
 }

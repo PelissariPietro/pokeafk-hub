@@ -20,6 +20,7 @@
     "allow-reload-all",
     "allow-set-layout",
     "allow-set-game-scale",
+    "allow-set-theme",
     "allow-focus-account",
     "allow-set-overlay"
   ]

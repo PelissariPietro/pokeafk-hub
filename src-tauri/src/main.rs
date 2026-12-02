@@ -33,6 +33,7 @@ fn main() {
                 .center()
                 .build()?;
             accounts::create_ui(&handle)?;
+            accounts::apply_theme(&handle);
 
             // Redimensionar chega na thread principal: o reposicionamento roda numa thread
             // própria, porque ele espera respostas da thread principal.
@@ -63,6 +64,7 @@ fn main() {
             commands::reload_all,
             commands::set_layout,
             commands::set_game_scale,
+            commands::set_theme,
             commands::focus_account,
             commands::set_overlay,
         ])

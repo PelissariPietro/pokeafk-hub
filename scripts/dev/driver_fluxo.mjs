@@ -144,6 +144,14 @@ const main = async () => {
   await waitState((s) => s.overlay === true, 'Configurações abre como modal');
   await sleep(500);
   await ui.shot('03c-configuracoes.png');
+  check((await state()).theme === 'escuro', 'tema começa escuro');
+  log('tema claro:', await click('.seg[data-theme="claro"]'));
+  await waitState((s) => s.theme === 'claro', 'tema claro salvo');
+  check((await ui.evaluate(`document.documentElement.dataset.theme`)) === 'claro', 'interface no tema claro');
+  await ui.shot('03d-configuracoes-claro.png');
+  await click('.seg[data-theme="escuro"]');
+  await waitState((s) => s.theme === 'escuro', 'de volta ao tema escuro');
+  check((await ui.evaluate(`document.documentElement.dataset.theme`)) === 'escuro', 'interface de volta ao escuro');
   log('escala 100%:', await click('[data-scale="100"]'));
   await waitState((s) => s.gameScale === 100 && s.accounts.every((a) => a.zoom === 1), 'escala 100% aplicada');
   await closeDialog();
