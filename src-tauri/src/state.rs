@@ -16,6 +16,26 @@ pub const SETTLE: Duration = Duration::from_secs(2);
 /// Uma página que não termina de carregar nesse tempo é mostrada como "Erro".
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// Escala "Auto": o jogo troca para o layout compacto abaixo de 1001 px de largura e de
+/// 521 px de altura (media queries públicas do pokeafk.io). Com o zoom do WebView2 abaixo de
+/// 100%, o jogo enxerga uma tela maior que o quadro e mantém o layout de computador.
+pub const AUTO_VIEW_W: f64 = 1024.0;
+pub const AUTO_VIEW_H: f64 = 540.0;
+/// Menor zoom do modo Auto: abaixo disso o texto do jogo fica pequeno demais.
+pub const AUTO_MIN_ZOOM: f64 = 0.5;
+/// Escalas fixas oferecidas pela interface (0 = Auto).
+pub const GAME_SCALES: [u16; 4] = [0, 100, 80, 67];
+
+/// Zoom do quadro do jogo para a escala escolhida (0 = Auto) e o tamanho do quadro.
+pub fn zoom_for(scale: u16, game_w: f64, game_h: f64) -> f64 {
+    if scale == 0 {
+        let z = (game_w / AUTO_VIEW_W).min(game_h / AUTO_VIEW_H).clamp(AUTO_MIN_ZOOM, 1.0);
+        (z * 100.0).floor() / 100.0
+    } else {
+        f64::from(scale.clamp(50, 100)) / 100.0
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
@@ -37,10 +57,43 @@ pub struct AccountCfg {
     pub profile: String,
     #[serde(default = "default_true")]
     pub muted: bool,
+    /// Ícone escolhido pelo usuário: nome do arquivo na pasta `icones` das configurações.
+    /// Só aparece no Hub, nunca vai para o jogo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 fn default_true() -> bool {
     true
+}
+
+/// Tamanho máximo do ícone de uma conta.
+pub const ICON_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// Formato da imagem pelos primeiros bytes (não confia na extensão nem no tipo informado):
+/// devolve (extensão, tipo MIME).
+pub fn icon_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("png", "image/png"))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(("jpg", "image/jpeg"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(("gif", "image/gif"))
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(("webp", "image/webp"))
+    } else {
+        None
+    }
+}
+
+/// Nome de ícone gravado pelo Hub: "<perfil>-<número>.<ext>". Qualquer outro nome (por
+/// exemplo, um settings.json editado com "..\") é descartado.
+pub fn valid_icon_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
+    matches!(ext, "png" | "jpg" | "gif" | "webp")
+        && !stem.is_empty()
+        && stem.len() <= 64
+        && stem.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -49,6 +102,8 @@ pub struct Settings {
     pub accounts: Vec<AccountCfg>,
     pub layout: Layout,
     pub focused: Option<u8>,
+    /// Escala do jogo nos quadros, em %: 0 = Auto (ajusta ao tamanho do quadro).
+    pub game_scale: u16,
     /// Perfis de contas removidas cuja pasta ainda não pôde ser apagada (o navegador ainda a
     /// usava). O app tenta de novo na próxima abertura.
     pub pending_profile_removals: Vec<String>,
@@ -82,6 +137,9 @@ pub struct Runtime {
     pub nav_id: Option<u64>,
     /// Título do documento, informado pelo WebView2 (sem script na página).
     pub title: String,
+    /// A página atual é do pokeafk.io. Fora dele, o quadro está numa tela de login
+    /// (Google ou Discord).
+    pub on_game_site: bool,
 }
 
 impl Runtime {
@@ -96,6 +154,7 @@ impl Runtime {
                     Status::Loading
                 }
             }
+            Phase::Loaded if !self.on_game_site => Status::NoLogin,
             Phase::Loaded => title_status(&self.title).unwrap_or_else(|| {
                 let settled = self.loaded_at.map(|t| now.duration_since(t) >= SETTLE).unwrap_or(true);
                 if settled {
@@ -139,11 +198,30 @@ pub struct Rect {
     pub h: f64,
 }
 
-#[derive(Serialize, Clone, Copy, Debug)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub ram_mb: f64,
     pub cpu_percent: f64,
+    /// Uso da GPU como no Gerenciador de Tarefas (motor mais usado); None sem os contadores.
+    pub gpu_percent: Option<f64>,
+    /// Memória de vídeo dedicada.
+    pub vram_mb: Option<f64>,
+    pub processes: u32,
+    /// Por parte: jogo de cada vaga, GPU, navegador, serviços, interface e o próprio Hub.
+    pub groups: Vec<GroupUsage>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupUsage {
+    /// Chave fixa ("c1", "gpu", "navegador"…), usada nas colunas do log.
+    pub key: String,
+    pub label: String,
+    pub ram_mb: f64,
+    pub cpu_percent: f64,
+    pub gpu_percent: Option<f64>,
+    pub vram_mb: Option<f64>,
     pub processes: u32,
 }
 
@@ -165,6 +243,8 @@ pub struct AppState {
     pub overlay: bool,
     /// Último tamanho visível do quadro de cada conta, usado enquanto ele fica fora da tela.
     pub game_sizes: HashMap<u8, (f64, f64)>,
+    /// Zoom aplicado ao quadro de cada conta (1.0 = 100%).
+    pub zooms: HashMap<u8, f64>,
 }
 
 #[derive(Default)]
@@ -178,6 +258,9 @@ pub struct AccountView {
     pub muted: bool,
     pub status: Status,
     pub frame: Option<Rect>,
+    pub zoom: Option<f64>,
+    /// Nome do arquivo do ícone (muda a cada troca): a interface busca a imagem quando muda.
+    pub icon: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -194,11 +277,13 @@ pub struct Snapshot {
     pub strip: Option<Rect>,
     pub layout: Layout,
     pub focused: Option<u8>,
+    pub game_scale: u16,
     pub overlay: bool,
     pub usage: Option<Usage>,
     pub stage: Rect,
     pub max_accounts: u8,
     pub free_slot: Option<u8>,
+    pub version: &'static str,
 }
 
 impl AppState {
@@ -231,6 +316,11 @@ impl AppState {
 
     pub fn status_of(&self, slot: u8, now: Instant) -> Status {
         self.runtime.get(&slot).map(|rt| rt.status(now)).unwrap_or(Status::Loading)
+    }
+
+    /// Pasta dos ícones das contas, ao lado do settings.json.
+    pub fn icons_dir(&self) -> Option<PathBuf> {
+        self.settings_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("icones"))
     }
 
     pub fn load_settings(&mut self, path: PathBuf) {
@@ -268,6 +358,8 @@ impl AppState {
                 muted: a.muted,
                 status: self.status_of(a.slot, now),
                 frame: self.frames.get(&a.slot).copied(),
+                zoom: self.zooms.get(&a.slot).copied(),
+                icon: a.icon.clone(),
             })
             .collect();
         Snapshot {
@@ -276,11 +368,13 @@ impl AppState {
             strip: self.strip,
             layout: self.settings.layout,
             focused: self.focused_slot(),
+            game_scale: self.settings.game_scale,
             overlay: self.overlay,
-            usage: self.usage,
+            usage: self.usage.clone(),
             stage: self.stage,
             max_accounts: MAX_ACCOUNTS,
             free_slot: self.free_slot(),
+            version: env!("CARGO_PKG_VERSION"),
         }
     }
 }
@@ -303,11 +397,15 @@ pub fn normalize(mut s: Settings) -> Settings {
     s.accounts.truncate(MAX_ACCOUNTS as usize);
     for a in &mut s.accounts {
         a.nickname = clean_nickname(&a.nickname, a.slot);
+        a.icon = a.icon.take().filter(|n| valid_icon_name(n));
     }
     s.accounts.sort_by_key(|a| a.slot);
     s.pending_profile_removals.retain(|p| profile_bytes(p).is_some() && !seen_profiles.contains(p));
     if s.focused.map(|f| !seen_slots.contains(&f)).unwrap_or(false) {
         s.focused = None;
+    }
+    if !GAME_SCALES.contains(&s.game_scale) {
+        s.game_scale = 0;
     }
     s
 }
@@ -389,10 +487,24 @@ mod tests {
     fn titulo_do_jogo_depende_do_tempo() {
         assert_eq!(title_status("pokeAFK"), None);
         let now = Instant::now();
-        let mut rt = Runtime { phase: Phase::Loaded, loaded_at: Some(now), title: "pokeAFK".into(), ..Default::default() };
+        let mut rt = Runtime { phase: Phase::Loaded, loaded_at: Some(now), title: "pokeAFK".into(), on_game_site: true, ..Default::default() };
         assert_eq!(rt.status(now), Status::Loading, "logo depois de carregar ainda pode virar a página inicial");
         rt.loaded_at = Some(now - SETTLE);
         assert_eq!(rt.status(now), Status::Playing);
+    }
+
+    #[test]
+    fn tela_de_login_do_google_e_sem_login() {
+        let now = Instant::now();
+        let rt = Runtime {
+            phase: Phase::Loaded,
+            loaded_at: Some(now - SETTLE),
+            title: "Fazer Login com o Google".into(),
+            on_game_site: false,
+            ..Default::default()
+        };
+        assert_eq!(rt.status(now), Status::NoLogin);
+        assert!(rt.shows_game(), "a tela de login aparece no quadro");
     }
 
     #[test]
@@ -428,20 +540,60 @@ mod tests {
         let p2 = new_profile_id(&[p1.clone()]);
         let s = Settings {
             accounts: vec![
-                AccountCfg { slot: 2, nickname: " B ".into(), profile: p1.clone(), muted: true },
-                AccountCfg { slot: 2, nickname: "duplicada".into(), profile: p2.clone(), muted: true },
-                AccountCfg { slot: 9, nickname: "vaga inexistente".into(), profile: p2.clone(), muted: true },
-                AccountCfg { slot: 1, nickname: "perfil repetido".into(), profile: p1.clone(), muted: true },
-                AccountCfg { slot: 1, nickname: "A".into(), profile: p2.clone(), muted: false },
+                AccountCfg { slot: 2, nickname: " B ".into(), profile: p1.clone(), muted: true, icon: None },
+                AccountCfg { slot: 2, nickname: "duplicada".into(), profile: p2.clone(), muted: true, icon: None },
+                AccountCfg { slot: 9, nickname: "vaga inexistente".into(), profile: p2.clone(), muted: true, icon: None },
+                AccountCfg { slot: 1, nickname: "perfil repetido".into(), profile: p1.clone(), muted: true, icon: None },
+                AccountCfg { slot: 1, nickname: "A".into(), profile: p2.clone(), muted: false, icon: None },
             ],
             layout: Layout::Foco,
             focused: Some(4),
+            game_scale: 37,
             pending_profile_removals: vec![p1.clone(), "invalido".into()],
         };
         let n = normalize(s);
         assert_eq!(n.accounts.iter().map(|a| a.slot).collect::<Vec<_>>(), vec![1, 2]);
         assert_eq!(n.accounts[1].nickname, "B");
         assert_eq!(n.focused, None);
+        assert_eq!(n.game_scale, 0, "escala fora das opções volta para Auto");
         assert!(n.pending_profile_removals.is_empty(), "perfil em uso não pode ser apagado");
+    }
+
+    #[test]
+    fn zoom_auto_mantem_o_layout_de_computador() {
+        // Grade 2×2 numa tela 1920×1080: quadro do jogo com ~818×448 px.
+        let z = zoom_for(0, 818.0, 448.0);
+        assert!(818.0 / z >= 1001.0 && 448.0 / z >= 521.0, "o jogo precisa enxergar 1001×521 ou mais (zoom {z})");
+        // Janela 1440×900: o quadro é pequeno, mas o zoom não desce de 50%.
+        assert_eq!(zoom_for(0, 578.0, 378.0), 0.56);
+        assert_eq!(zoom_for(0, 300.0, 200.0), AUTO_MIN_ZOOM);
+        // Uma conta em destaque: quadro grande, zoom normal.
+        assert_eq!(zoom_for(0, 1170.0, 756.0), 1.0);
+    }
+
+    #[test]
+    fn icone_pelo_conteudo_e_nao_pelo_nome() {
+        assert_eq!(icon_format(b"\x89PNG\r\n\x1a\n...").map(|f| f.0), Some("png"));
+        assert_eq!(icon_format(&[0xFF, 0xD8, 0xFF, 0xE0]).map(|f| f.0), Some("jpg"));
+        assert_eq!(icon_format(b"GIF89a....").map(|f| f.0), Some("gif"));
+        assert_eq!(icon_format(b"RIFF\0\0\0\0WEBPVP8 ").map(|f| f.0), Some("webp"));
+        assert_eq!(icon_format(b"<html><script>"), None);
+        assert_eq!(icon_format(b"MZ\x90\0"), None, "executável não é imagem");
+    }
+
+    #[test]
+    fn nome_de_icone_seguro() {
+        assert!(valid_icon_name("2b4431012cb99a791bb22d69d3352084-1796240000000.png"));
+        assert!(!valid_icon_name("..\\..\\settings.json"));
+        assert!(!valid_icon_name("../x.png"));
+        assert!(!valid_icon_name("abc.exe"));
+        assert!(!valid_icon_name(".png"));
+    }
+
+    #[test]
+    fn zoom_fixo_ignora_o_tamanho() {
+        assert_eq!(zoom_for(100, 300.0, 200.0), 1.0);
+        assert_eq!(zoom_for(80, 2000.0, 1000.0), 0.8);
+        assert_eq!(zoom_for(67, 800.0, 450.0), 0.67);
     }
 }

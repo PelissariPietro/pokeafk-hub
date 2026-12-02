@@ -53,6 +53,8 @@ fn main() {
             commands::get_state,
             commands::add_account,
             commands::rename_account,
+            commands::set_account_icon,
+            commands::get_account_icon,
             commands::remove_account,
             commands::logout_account,
             commands::set_muted,
@@ -60,6 +62,7 @@ fn main() {
             commands::reload_account,
             commands::reload_all,
             commands::set_layout,
+            commands::set_game_scale,
             commands::focus_account,
             commands::set_overlay,
         ])

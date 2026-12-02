@@ -13,7 +13,7 @@
 //! que mexem em webviews rodam fora da thread principal (comandos async ou threads próprias).
 
 use crate::layout;
-use crate::state::{profile_bytes, Layout, Phase, Rect, Runtime, Shared, MAX_ACCOUNTS};
+use crate::state::{profile_bytes, zoom_for, Layout, Phase, Rect, Runtime, Shared, MAX_ACCOUNTS};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
@@ -69,19 +69,56 @@ pub fn open_external(app: &AppHandle, url: &Url) {
     }
 }
 
-/// O que abre dentro do quadro: o próprio jogo e as telas de login que ele usa (Google e
-/// Discord). Outros links https vão para o navegador padrão; o resto é bloqueado.
-fn frame_navigation_allowed(app: &AppHandle, url: &Url) -> bool {
-    let login_page = host_is(url, "discord.com") || matches!(url.host_str(), Some("accounts.google.com") | Some("accounts.youtube.com"));
+/// Telas de login que o jogo usa (Google e Discord). O login do Google passa por mais de um
+/// domínio: depois da senha e da verificação em duas etapas, ele grava o cookie em
+/// accounts.youtube.com e no domínio do país (ex.: accounts.google.com.br) antes de voltar.
+/// Se um desses passos sair do quadro, o login quebra (a sessão fica no perfil da vaga).
+pub fn is_login_host(host: &str) -> bool {
+    if host == "discord.com" || host.ends_with(".discord.com") {
+        return true;
+    }
+    if matches!(host, "accounts.youtube.com" | "gds.google.com" | "myaccount.google.com") {
+        return true;
+    }
+    match host.strip_prefix("accounts.google.") {
+        Some(tld) => is_google_tld(tld),
+        None => false,
+    }
+}
+
+/// Domínios do Google por país: com, xx, com.xx e co.xx (ex.: com.br, de, co.uk).
+fn is_google_tld(tld: &str) -> bool {
+    let country = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_lowercase());
+    tld == "com"
+        || country(tld)
+        || tld.strip_prefix("com.").map(country).unwrap_or(false)
+        || tld.strip_prefix("co.").map(country).unwrap_or(false)
+}
+
+pub fn is_game_url(url: &Url) -> bool {
+    url.scheme() == "https" && host_is(url, "pokeafk.io")
+}
+
+/// O que abre dentro do quadro: o próprio jogo e as telas de login que ele usa.
+pub fn allowed_in_frame(url: &Url) -> bool {
     match url.scheme() {
         "about" => true,
-        "https" if host_is(url, "pokeafk.io") || login_page => true,
-        "http" | "https" => {
-            open_external(app, url);
-            false
-        }
+        "https" => is_game_url(url) || url.host_str().map(is_login_host).unwrap_or(false),
         _ => false,
     }
+}
+
+/// Fora do jogo e do login, links https vão para o navegador padrão; o resto é bloqueado.
+fn frame_navigation_allowed(app: &AppHandle, url: &Url) -> bool {
+    if allowed_in_frame(url) {
+        return true;
+    }
+    // Só o domínio no log: a URL pode levar códigos de login.
+    debug_log(app, &format!("fora do quadro: {} (aberto no navegador padrão)", url.host_str().unwrap_or("?")));
+    if matches!(url.scheme(), "http" | "https") {
+        open_external(app, url);
+    }
+    false
 }
 
 /// Só para testes: com `POKEAFK_HUB_PROFILE_DIR`, configurações, log e dados do navegador ficam
@@ -98,13 +135,19 @@ pub fn debug_enabled() -> bool {
     std::env::var("POKEAFK_HUB_DEBUG").map(|v| v == "1").unwrap_or(false)
 }
 
+/// Pasta do debug.log: `%LOCALAPPDATA%\local.pokeafkhub.desktop` (ou a
+/// pasta de teste).
+pub fn log_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    profile_dir().or_else(|| app.path().app_local_data_dir().ok())
+}
+
 /// Registro opcional para diagnóstico (só com POKEAFK_HUB_DEBUG=1). Nunca registra conteúdo
 /// das páginas do jogo, só eventos do app.
 pub fn debug_log(app: &AppHandle, line: &str) {
     if !debug_enabled() {
         return;
     }
-    if let Some(dir) = profile_dir().or_else(|| app.path().app_local_data_dir().ok()) {
+    if let Some(dir) = log_dir(app) {
         let _ = std::fs::create_dir_all(&dir);
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("debug.log")) {
@@ -176,6 +219,13 @@ pub fn open_account(app: &AppHandle, slot: u8) -> tauri::Result<()> {
         .background_color(BG)
         .on_navigation(move |url| frame_navigation_allowed(&nav_app, url))
         .on_new_window(move |url, _| {
+            // Pop-up de login (Google/Discord): abre numa janela do próprio WebView2, no perfil
+            // desta vaga. No navegador padrão o login quebraria, porque a sessão fica aqui.
+            let login_popup = url.scheme() == "https" && url.host_str().map(is_login_host).unwrap_or(false);
+            if login_popup {
+                debug_log(&popup_app, &format!("C{slot}: janela de login aberta no perfil da vaga ({})", url.host_str().unwrap_or("?")));
+                return NewWindowResponse::Allow;
+            }
             open_external(&popup_app, &url);
             NewWindowResponse::Deny
         })
@@ -310,6 +360,17 @@ fn forget_pending_removal(app: &AppHandle, profile: &str) {
     }
 }
 
+/// Volta para a grade 2×2.
+pub fn show_grid(app: &AppHandle) {
+    {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        st.settings.layout = Layout::Grade;
+        st.save_settings();
+    }
+    apply_layout(app);
+}
+
 /// Põe uma conta em destaque (modo "Uma conta") e passa o teclado para o jogo dela.
 pub fn focus_account(app: &AppHandle, slot: u8) -> Result<(), String> {
     {
@@ -331,7 +392,9 @@ pub fn focus_account(app: &AppHandle, slot: u8) -> Result<(), String> {
 
 // ------------------------------------------------------------------ eventos nativos
 
-fn navigation_started(app: &AppHandle, slot: u8, id: u64) {
+/// Também chamada nos redirecionamentos (mesmo id): o domínio final é o que vale.
+fn navigation_started(app: &AppHandle, slot: u8, id: u64, uri: &str) {
+    let on_game_site = Url::parse(uri).map(|u| is_game_url(&u)).unwrap_or(false);
     {
         let st = app.state::<Shared>();
         let mut st = st.0.lock().unwrap();
@@ -339,6 +402,7 @@ fn navigation_started(app: &AppHandle, slot: u8, id: u64) {
         rt.phase = Phase::Loading;
         rt.load_started = Some(Instant::now());
         rt.nav_id = Some(id);
+        rt.on_game_site = on_game_site;
     }
     later(app, apply_layout);
 }
@@ -427,7 +491,9 @@ fn attach_native_events(app: &AppHandle, webview: &tauri::Webview, slot: u8) {
                     }
                     let mut id = 0u64;
                     args.NavigationId(&mut id)?;
-                    navigation_started(&a, slot, id);
+                    let mut uri = windows_core::PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    navigation_started(&a, slot, id, &webview2_com::take_pwstr(uri));
                     Ok(())
                 })),
                 &mut token,
@@ -481,7 +547,7 @@ fn attach_native_events(app: &AppHandle, webview: &tauri::Webview, slot: u8) {
                     }
                     let mut vk = 0u32;
                     args.VirtualKey(&mut vk)?;
-                    if !(0x31..=0x34).contains(&vk) {
+                    if !(0x30..=0x34).contains(&vk) {
                         return Ok(());
                     }
                     let down = |k: u16| GetKeyState(k as i32) < 0;
@@ -493,8 +559,13 @@ fn attach_native_events(app: &AppHandle, webview: &tauri::Webview, slot: u8) {
                         return Ok(());
                     }
                     args.SetHandled(true)?;
+                    // Ctrl+0 volta para a grade; Ctrl+1…4 põe a conta em destaque.
                     later(&a, move |app| {
-                        let _ = focus_account(app, target);
+                        if target == 0 {
+                            show_grid(app);
+                        } else {
+                            let _ = focus_account(app, target);
+                        }
                     });
                     Ok(())
                 })),
@@ -554,7 +625,7 @@ pub fn apply_layout(app: &AppHandle) {
         let _ = ui.set_bounds(to_bounds(Rect { x: 0.0, y: 0.0, w: win_w, h: win_h }));
     }
 
-    let plan: Vec<(u8, Rect)> = {
+    let plan: Vec<(u8, Rect, f64)> = {
         let st = app.state::<Shared>();
         let mut st = st.0.lock().unwrap();
         let stage = layout::stage(win_w, win_h);
@@ -607,7 +678,10 @@ pub fn apply_layout(app: &AppHandle) {
                     layout::offscreen(w, h)
                 }
             };
-            plan.push((slot, target));
+            // O zoom acompanha o tamanho do quadro (o mesmo dentro ou fora da tela).
+            let zoom = zoom_for(st.settings.game_scale, target.w, target.h);
+            st.zooms.insert(slot, zoom);
+            plan.push((slot, target, zoom));
         }
         st.stage = stage;
         st.frames = frames;
@@ -616,9 +690,12 @@ pub fn apply_layout(app: &AppHandle) {
         plan
     };
 
-    for (slot, rect) in plan {
+    for (slot, rect, zoom) in plan {
         if let Some(wv) = app.get_webview(&label_for(slot)) {
             let _ = wv.set_bounds(to_bounds(rect));
+            // Zoom nativo do WebView2 (SetZoomFactor), aplicado de fora da página. Reaplicado a
+            // cada layout, porque um quadro recriado (sair da conta, erro) volta a 100%.
+            let _ = wv.set_zoom(zoom);
         }
     }
     emit_state(app);
@@ -656,5 +733,52 @@ pub fn start_all(app: &AppHandle) {
     apply_layout(app);
     for profile in pending {
         remove_profile_with_retry(app, profile, 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(u: &str) -> bool {
+        allowed_in_frame(&Url::parse(u).unwrap())
+    }
+
+    #[test]
+    fn jogo_e_login_abrem_no_quadro() {
+        assert!(frame("https://pokeafk.io/"));
+        assert!(frame("https://pokeafk.io/api/auth/google/start"));
+        assert!(frame("https://cn.pokeafk.io/"));
+        assert!(frame("https://accounts.google.com/signin/oauth/v3/consent?x=1"));
+        assert!(frame("https://discord.com/oauth2/authorize?x=1"));
+        assert!(frame("about:blank"));
+    }
+
+    #[test]
+    fn login_do_google_passa_pelo_dominio_do_pais() {
+        // Depois da verificação em duas etapas, o Google grava o cookie nesses domínios.
+        assert!(frame("https://accounts.google.com.br/accounts/SetSID?continue=x"));
+        assert!(frame("https://accounts.youtube.com/accounts/SetSID?continue=x"));
+        assert!(frame("https://accounts.google.co.uk/accounts/SetSID"));
+        assert!(frame("https://accounts.google.de/accounts/SetSID"));
+        assert!(frame("https://gds.google.com/web/chip"));
+    }
+
+    #[test]
+    fn o_resto_vai_para_o_navegador() {
+        assert!(!frame("https://docs.google.com/document/d/x"));
+        assert!(!frame("https://www.twitch.tv/x"));
+        assert!(!frame("https://accounts.google.evil.com/"));
+        assert!(!frame("https://accounts.google.com.br.evil.com/"));
+        assert!(!frame("https://pokeafk.io.evil.com/"));
+        assert!(!frame("http://pokeafk.io/"));
+        assert!(!frame("file:///C:/Windows/"));
+    }
+
+    #[test]
+    fn so_o_pokeafk_conta_como_jogo() {
+        assert!(is_game_url(&Url::parse("https://pokeafk.io/").unwrap()));
+        assert!(!is_game_url(&Url::parse("https://accounts.google.com/").unwrap()));
+        assert!(!is_game_url(&Url::parse("about:blank").unwrap()));
     }
 }

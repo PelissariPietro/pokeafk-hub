@@ -10,6 +10,8 @@
     "allow-get-state",
     "allow-add-account",
     "allow-rename-account",
+    "allow-set-account-icon",
+    "allow-get-account-icon",
     "allow-remove-account",
     "allow-logout-account",
     "allow-set-muted",
@@ -17,6 +19,7 @@
     "allow-reload-account",
     "allow-reload-all",
     "allow-set-layout",
+    "allow-set-game-scale",
     "allow-focus-account",
     "allow-set-overlay"
   ]

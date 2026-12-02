@@ -1,6 +1,6 @@
 //! Tarefa em segundo plano: a cada segundo recalcula o status das contas (o "Jogando" depende
 //! do tempo desde o carregamento e o "Erro" de carregamentos demorados); a cada 5 s mede o uso de
-//! RAM/CPU do app. Não interage com as páginas do jogo.
+//! RAM, CPU e GPU do app por parte, para o modal Desempenho. Não interage com as páginas do jogo.
 
 use crate::state::{Shared, Status};
 use crate::{accounts, usage};
@@ -34,8 +34,8 @@ pub fn start(app: AppHandle) {
             }
             if last_usage.elapsed() >= USAGE_EVERY {
                 last_usage = Instant::now();
-                let pids = usage::webview_pids(&app);
-                if let Some(u) = sampler.sample(&pids) {
+                let procs = usage::processes(&app);
+                if let Some(u) = sampler.sample(&procs) {
                     accounts::debug_log(&app, &format!("uso: {:.0} MB, {:.1}% CPU, {} processos", u.ram_mb, u.cpu_percent, u.processes));
                     let st = app.state::<Shared>();
                     st.0.lock().unwrap().usage = Some(u);

@@ -1,6 +1,6 @@
 [package]
 name = "pokeafk-hub"
-version = "0.1.0"
+version = "1.0.0"
 description = "Gerenciador de até 4 contas do pokeAFK, cada uma na sua sessão, sem automação"
 edition = "2021"
 publish = false
@@ -14,6 +14,8 @@ tauri = { version = "2.13", features = ["unstable"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Ícones das contas: a interface manda a imagem como data URL (base64).
+base64 = "0.21"
 
 [target.'cfg(windows)'.dependencies]
 # Mesmas versões usadas internamente pelo Tauri (wry), para os tipos COM serem compatíveis.
@@ -21,6 +23,7 @@ webview2-com = "0.39"
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_System_Performance",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",

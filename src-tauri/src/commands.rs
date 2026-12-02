@@ -4,7 +4,10 @@
 //! Os comandos são async: rodam fora da thread principal e podem esperar as chamadas de webview.
 
 use crate::accounts;
-use crate::state::{clean_nickname, new_profile_id, AccountCfg, AppState, Layout, Shared, Snapshot, MAX_ACCOUNTS};
+use crate::state::{
+    clean_nickname, icon_format, new_profile_id, valid_icon_name, AccountCfg, AppState, Layout, Shared, Snapshot, GAME_SCALES,
+    ICON_MAX_BYTES, MAX_ACCOUNTS,
+};
 use tauri::{AppHandle, Manager};
 
 type CmdResult<T = ()> = Result<T, String>;
@@ -61,6 +64,7 @@ pub async fn add_account(app: AppHandle, slot: Option<u8>, nickname: String, mut
             nickname: clean_nickname(&nickname, slot),
             profile: new_profile_id(&in_use),
             muted,
+            icon: None,
         });
         st.settings.accounts.sort_by_key(|a| a.slot);
         if st.settings.layout == Layout::Foco {
@@ -98,16 +102,21 @@ pub async fn remove_account(app: AppHandle, slot: u8) -> CmdResult {
         let acc = st.settings.accounts.remove(pos);
         st.runtime.remove(&slot);
         st.game_sizes.remove(&slot);
+        st.zooms.remove(&slot);
         if st.settings.focused == Some(slot) {
             st.settings.focused = None;
         }
         st.save_settings();
-        Some(acc.profile)
+        let icon = acc.icon.filter(|n| valid_icon_name(n)).and_then(|n| st.icons_dir().map(|d| d.join(n)));
+        Some((acc.profile, icon))
     });
     accounts::close_and_wait(&app, slot);
     accounts::apply_layout(&app);
     accounts::debug_log(&app, &format!("conta removida: C{slot}"));
-    if let Some(profile) = profile {
+    if let Some((profile, icon)) = profile {
+        if let Some(path) = icon {
+            let _ = std::fs::remove_file(path);
+        }
         let app2 = app.clone();
         std::thread::spawn(move || accounts::remove_profile_with_retry(&app2, profile, 10));
     }
@@ -170,6 +179,85 @@ pub async fn reload_all(app: AppHandle) -> CmdResult {
 pub async fn set_layout(app: AppHandle, layout: Layout) -> CmdResult {
     with_state(&app, |st| {
         st.settings.layout = layout;
+        st.save_settings();
+    });
+    accounts::apply_layout(&app);
+    Ok(())
+}
+
+/// Troca o ícone da conta (ou remove, com `None`). A interface manda a imagem como data URL;
+/// o formato é conferido pelos bytes (PNG, JPG, GIF ou WEBP) e o tamanho limitado a 2 MB.
+/// O arquivo fica em `<configurações>/icones` e só aparece no Hub. Devolve o nome novo.
+#[tauri::command]
+pub async fn set_account_icon(app: AppHandle, slot: u8, image: Option<String>) -> CmdResult<Option<String>> {
+    let slot = existing_slot(&app, slot)?;
+    let (dir, profile, old) = with_state(&app, |st| {
+        let acc = st.account(slot);
+        (st.icons_dir(), acc.map(|a| a.profile.clone()), acc.and_then(|a| a.icon.clone()))
+    });
+    let dir = dir.ok_or("Pasta de configurações indisponível.")?;
+    let profile = profile.ok_or("Não há conta nessa vaga.")?;
+    let new_name = match image {
+        None => None,
+        Some(data_url) => {
+            let bytes = decode_data_url(&data_url)?;
+            let (ext, _) = icon_format(&bytes).ok_or("Use uma imagem PNG, JPG, GIF ou WEBP.")?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let name = format!("{profile}-{stamp}.{ext}");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Não foi possível salvar o ícone: {e}"))?;
+            std::fs::write(dir.join(&name), &bytes).map_err(|e| format!("Não foi possível salvar o ícone: {e}"))?;
+            Some(name)
+        }
+    };
+    with_state(&app, |st| {
+        if let Some(a) = st.account_mut(slot) {
+            a.icon = new_name.clone();
+        }
+        st.save_settings();
+    });
+    if let Some(old) = old.filter(|n| valid_icon_name(n)) {
+        let _ = std::fs::remove_file(dir.join(old));
+    }
+    accounts::emit_state(&app);
+    Ok(new_name)
+}
+
+fn decode_data_url(data_url: &str) -> CmdResult<Vec<u8>> {
+    use base64::Engine;
+    if data_url.len() > ICON_MAX_BYTES / 3 * 4 + 1024 {
+        return Err("A imagem passa de 2 MB.".into());
+    }
+    let (_, b64) = data_url.split_once(";base64,").ok_or("Imagem inválida.")?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| "Imagem inválida.")?;
+    if bytes.len() > ICON_MAX_BYTES {
+        return Err("A imagem passa de 2 MB.".into());
+    }
+    Ok(bytes)
+}
+
+/// Imagem do ícone da conta como data URL (a interface pede só quando o nome muda).
+#[tauri::command]
+pub async fn get_account_icon(app: AppHandle, slot: u8) -> CmdResult<Option<String>> {
+    use base64::Engine;
+    let slot = existing_slot(&app, slot)?;
+    let (dir, icon) = with_state(&app, |st| (st.icons_dir(), st.account(slot).and_then(|a| a.icon.clone())));
+    let (Some(dir), Some(name)) = (dir, icon.filter(|n| valid_icon_name(n))) else { return Ok(None) };
+    let Ok(bytes) = std::fs::read(dir.join(name)) else { return Ok(None) };
+    let Some((_, mime)) = icon_format(&bytes) else { return Ok(None) };
+    Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+/// Escala do jogo nos quadros: 0 = Auto (ajusta ao tamanho do quadro), ou 100, 80 ou 67 (%).
+#[tauri::command]
+pub async fn set_game_scale(app: AppHandle, scale: u16) -> CmdResult {
+    if !GAME_SCALES.contains(&scale) {
+        return Err("Escala inválida.".into());
+    }
+    with_state(&app, |st| {
+        st.settings.game_scale = scale;
         st.save_settings();
     });
     accounts::apply_layout(&app);

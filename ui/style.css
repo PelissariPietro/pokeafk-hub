@@ -1,7 +1,7 @@
 /* PokeAFK Hub — layout da interface. Componentes base em components.css (prefixo pah-),
    tokens em tokens.css. As medidas marcadas "= layout.rs" precisam bater com o Rust. */
 :root {
-  --sidebar-w: 320px;   /* = layout.rs SIDEBAR */
+  --sidebar-w: 72px;    /* = layout.rs SIDEBAR */
   --frame-border: 3px;  /* = layout.rs BORDER */
   --frame-head: 50px;   /* = layout.rs HEADER */
   --strip-h: 56px;      /* = layout.rs STRIP */
@@ -26,52 +26,106 @@ button { font: inherit; }
 [data-slot="4"] { --slot: var(--slot-4); }
 svg { flex: none; }
 
-/* ---------- Barra lateral ---------- */
-#sidebar {
+/* ---------- Trilho lateral ---------- */
+#rail {
   position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
   width: var(--sidebar-w);
-  padding: 20px 16px;
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  align-items: center;
+  gap: 12px;
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
   background: var(--ink-800);
   border-right: 2px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 12px; }
-.brand-mark {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.rail-brand img { display: block; width: 40px; height: 40px; border-radius: var(--radius-md); image-rendering: pixelated; }
+.rail-slots { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rail-slot { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.rail-slot-label { font: 400 14px/14px var(--font-pixel); color: var(--text-soft); }
+.rail-slot-label.is-free { color: var(--text-muted); }
+.rail-sep { width: 40px; height: 2px; flex: none; background: var(--line); }
+.rail-group { display: flex; flex-direction: column; gap: 6px; }
+.rail-bottom { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+.rail-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 5px;
-  border: 2px solid var(--edge);
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  border: 2px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--ink-900);
+  color: var(--text-soft);
+  cursor: pointer;
 }
-.brand-mark span { border-radius: 2px; }
-.brand-mark span:nth-child(1) { background: var(--slot-1); }
-.brand-mark span:nth-child(2) { background: var(--slot-2); }
-.brand-mark span:nth-child(3) { background: var(--slot-3); }
-.brand-mark span:nth-child(4) { background: var(--slot-4); }
-.brand-text { display: flex; flex-direction: column; }
-.brand-name { color: var(--white); text-shadow: var(--pixel-title); -webkit-font-smoothing: none; }
+.rail-btn:hover { background: var(--glass-hover); color: var(--white); }
+.rail-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.rail-btn[aria-pressed="true"] { border-color: var(--gold-soft); color: var(--gold-soft); background: var(--ink-700); }
+.rail-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.rail-btn svg { width: 20px; height: 20px; }
+.rail-btn--stat { width: 58px; height: 56px; }
+.rail-btn--stat svg { width: 18px; height: 18px; }
+.rail-stat { font: 500 13px/14px var(--font-sans); color: var(--text); white-space: nowrap; }
 
-.side-block { display: flex; flex-direction: column; gap: 8px; }
-.side-head { display: flex; align-items: center; justify-content: space-between; }
-#tabs { display: flex; flex-direction: column; gap: 4px; }
-.pah-tab[aria-current="true"] { border-color: var(--gold-soft); background: var(--ink-700); }
-.pah-tab.is-empty { border: 2px dashed var(--line); cursor: default; }
-.pah-tab.is-empty:hover { background: transparent; }
-.pah-tab.is-empty .pah-tab__name { color: var(--text-muted); font-weight: 500; }
-.add-btn { margin-top: 6px; }
-.add-hint { margin: 0; }
+/* ---------- Ícone da conta (trilho, barra do quadro e diálogos) ---------- */
+/* Sem imagem: a cor da vaga com a inicial do apelido. O número da vaga fica sempre escrito
+   ao lado (rótulo do trilho, selo da barra), porque a cor sozinha não identifica a conta. */
+.avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  border: 3px solid var(--slot, var(--slot-1));
+  border-radius: 10px;
+  background: var(--slot, var(--slot-1));
+  color: var(--ink-900);
+  font: 700 20px/1 var(--font-pixel);
+  -webkit-font-smoothing: none;
+}
+button.avatar { cursor: pointer; }
+button.avatar:hover { filter: brightness(1.1); }
+button.avatar:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.avatar.has-image { background: var(--ink-900); }
+.avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 7px; }
+.avatar[aria-current="true"] { box-shadow: 0 0 0 2px var(--ink-800), 0 0 0 4px var(--gold-soft); }
+.avatar[aria-current="true"]:focus-visible { box-shadow: 0 0 0 2px var(--ink-800), 0 0 0 4px var(--gold-soft), 0 0 0 7px var(--blue); }
+.avatar--empty { border: 2px dashed var(--line); background: transparent; color: var(--text-muted); }
+button.avatar--empty:hover { background: var(--glass-hover); color: var(--white); filter: none; }
+.avatar--empty svg { width: 20px; height: 20px; }
+.avatar-dot {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 15px;
+  height: 15px;
+  border: 3px solid var(--ink-800);
+  border-radius: var(--radius-pill);
+  background: var(--text-muted);
+}
+.avatar-dot.is-ok { background: var(--green); }
+.avatar-dot.is-loading { background: var(--gold-soft); }
+.avatar-dot.is-error { background: var(--red); }
+.avatar--sm { width: 30px; height: 30px; border-width: 2px; border-radius: 7px; font-size: 15px; }
+.avatar--sm img { border-radius: 5px; }
+.avatar--lg { width: 64px; height: 64px; border-radius: 12px; font-size: 28px; }
+.avatar--lg img { border-radius: 9px; }
 
+/* ---------- Controles dos diálogos de Configurações e Desempenho ---------- */
 .segmented {
   display: flex;
   gap: 4px;
@@ -82,33 +136,69 @@ svg { flex: none; }
 }
 .seg {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   height: 36px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 2px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-soft);
   font: 400 16px/1 var(--font-pixel);
+  white-space: nowrap;
   cursor: pointer;
 }
 .seg:hover { background: var(--glass-hover); color: var(--white); }
 .seg:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .seg[aria-pressed="true"] { color: var(--white); background: var(--ink-700); border-color: var(--gold-soft); }
-.seg:disabled { opacity: 0.5; cursor: not-allowed; background: transparent; color: var(--text-soft); }
-.seg svg { width: 16px; height: 16px; }
-
-.bulk { display: flex; gap: 8px; }
-.bulk .pah-btn { flex: 1; }
-
-.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
-.note { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
-.usage { display: flex; align-items: center; gap: 8px; }
-.usage strong { color: var(--text); }
-.usage svg { width: 15px; height: 15px; }
+.section { display: flex; flex-direction: column; gap: 8px; }
+.section + .section { padding-top: 16px; border-top: 1px solid var(--line); }
+.section-title { color: var(--text-soft); }
+.row { display: flex; flex-wrap: wrap; gap: 10px; }
+.row .pah-btn { flex: 1; }
+.note { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); color: var(--text-soft); }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--ink-900);
+}
+.stat-value { font: 700 26px/28px var(--font-pixel); color: var(--white); -webkit-font-smoothing: none; }
+.parts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.parts li { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.parts .grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part-bar { width: 56px; height: 6px; flex: none; border-radius: var(--radius-pill); background: var(--ink-900); overflow: hidden; }
+.part-bar span { display: block; height: 100%; background: var(--gold-soft); }
+.part-num { width: 52px; flex: none; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.parts .parts-head { min-height: 0; }
+.parts .parts-head .part-num { color: var(--text-muted); }
+.stat-value { font-size: 22px; line-height: 24px; }
+.zoom-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.zoom-list li { display: flex; align-items: center; gap: 10px; }
+.zoom-list .grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dialog-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--ink-900);
+  color: var(--gold-soft);
+}
+.dialog-icon svg { width: 22px; height: 22px; }
+.icon-picker { display: flex; align-items: center; gap: 14px; }
+.icon-picker-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.icon-picker .row .pah-btn { flex: 0 1 auto; }
 
 /* ---------- Primeiro uso (nenhuma conta) ---------- */
 #stage {

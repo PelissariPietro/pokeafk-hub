@@ -1,4 +1,4 @@
-// PokeAFK Hub: interface (barra lateral, molduras das contas, diálogos e menu).
+// PokeAFK Hub: interface (trilho lateral, molduras das contas, diálogos e menu).
 // Os quadros do jogo são webviews nativas que o app posiciona dentro das molduras desenhadas
 // aqui, abaixo da barra de cada conta. Esta página nunca fala com o jogo: só com o app.
 (function () {
@@ -22,13 +22,15 @@
     return invoke(cmd, args).catch(function (err) { console.error(cmd, err); });
   }
 
-  // As quatro palavras de status do design, sempre com ponto + palavra.
+  // As quatro palavras de status do design, sempre com ponto + palavra (no trilho, a palavra
+  // fica no nome acessível e na dica do ícone).
   var STATUS = {
-    playing: { text: 'Jogando', cls: 'pah-status--ok', color: 'var(--green-soft)' },
-    loading: { text: 'Carregando…', cls: 'pah-status--loading', color: 'var(--gold-soft)' },
-    error: { text: 'Erro', cls: 'pah-status--error', color: 'var(--red-soft)' },
-    nologin: { text: 'Sem login', cls: '', color: 'var(--text-muted)' }
+    playing: { text: 'Jogando', cls: 'pah-status--ok', dot: 'is-ok' },
+    loading: { text: 'Carregando…', cls: 'pah-status--loading', dot: 'is-loading' },
+    error: { text: 'Erro', cls: 'pah-status--error', dot: 'is-error' },
+    nologin: { text: 'Sem login', cls: '', dot: '' }
   };
+  function statusInfo(s) { return STATUS[s] || STATUS.loading; }
 
   // Ícones de linha 24×24, traço de 2px e pontas quadradas (design system). Constantes deste
   // arquivo: nunca montados a partir de dados.
@@ -41,9 +43,11 @@
     grid: '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect>',
     single: '<rect x="3" y="4" width="18" height="16"></rect>',
     chip: '<rect x="6" y="6" width="12" height="12"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path>',
+    gear: '<path d="M10 2h4l1 3 3 1.5 3-1 2 3.5-2.5 2v2l2.5 2-2 3.5-3-1L15 19l-1 3h-4l-1-3-3-1.5-3 1-2-3.5 2.5-2v-2L1 9l2-3.5 3 1L9 5z"></path><rect x="9" y="9" width="6" height="6"></rect>',
     pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"></path><path d="m13 7 4 4"></path>',
     logout: '<path d="M10 4H4v16h6"></path><path d="m14 8 4 4-4 4M18 12H9"></path>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6"></path><path d="m6 7 1 13h10l1-13M9 7V4h6v3"></path>',
+    image: '<rect x="3" y="4" width="18" height="16"></rect><path d="m3 17 5-5 4 4 3-3 6 6"></path><rect x="14" y="7" width="3" height="3"></rect>',
     screen: '<rect x="3" y="5" width="18" height="14"></rect><path d="M12 9v6M9 12h6"></path>'
   };
   var MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="10" width="4" height="4"></rect><rect x="10" y="10" width="4" height="4"></rect><rect x="17" y="10" width="4" height="4"></rect></svg>';
@@ -58,6 +62,7 @@
   var state = null;
   var keys = {};
   var layers = []; // diálogos e menus abertos: { node, openerKey }
+  var live = {};   // referências dos diálogos que se atualizam sozinhos (configurações, desempenho)
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -81,7 +86,7 @@
   }
 
   function statusBadge(status) {
-    var info = STATUS[status] || STATUS.loading;
+    var info = statusInfo(status);
     return el('span', 'pah-status ' + info.cls, info.text);
   }
 
@@ -124,91 +129,182 @@
     return p < 1 ? '<1%' : Math.round(p) + '%';
   }
 
-  // ---------------------------------------------------------------- barra lateral
-  function renderSidebar(s) {
-    var n = s.accounts.length;
-    $('count').textContent = n + ' de ' + s.maxAccounts;
+  // GPU e memória de vídeo vêm dos contadores do Windows: podem faltar (null).
+  function fmtPct(p) {
+    return typeof p === 'number' ? fmtCpu(p) : '–';
+  }
 
-    var tabsKey = JSON.stringify([s.layout, s.focused, s.accounts.map(function (a) { return [a.slot, a.nickname, a.status]; })]);
-    if (tabsKey !== keys.tabs) {
-      keys.tabs = tabsKey;
+  function fmtOptRam(mb) {
+    return typeof mb === 'number' ? fmtRam(mb) : '–';
+  }
+
+  function pct(z) { return Math.round(z * 100) + '%'; }
+
+  // ---------------------------------------------------------------- ícones das contas
+  // A imagem vem do app só quando o nome do arquivo muda (o estado traz só o nome).
+  var iconCache = {}; // vaga -> { name, url }
+
+  function ensureIcons(s) {
+    s.accounts.forEach(function (a) {
+      var c = iconCache[a.slot];
+      if (!a.icon) { delete iconCache[a.slot]; return; }
+      if (c && c.name === a.icon) return;
+      var name = a.icon;
+      iconCache[a.slot] = { name: name, url: null };
+      invoke('get_account_icon', { slot: a.slot }).then(function (url) {
+        var cur = iconCache[a.slot];
+        if (!cur || cur.name !== name) return;
+        cur.url = url || null;
+        keys = {};
+        render(state);
+      }, function (err) { console.error('ícone', err); });
+    });
+    Object.keys(iconCache).forEach(function (k) {
+      if (!account(Number(k))) delete iconCache[k];
+    });
+  }
+
+  function iconUrl(a) {
+    var c = a && iconCache[a.slot];
+    return c && c.name === a.icon ? c.url : null;
+  }
+
+  function initial(nickname) {
+    var ch = Array.from((nickname || '').trim())[0];
+    return ch ? ch.toLocaleUpperCase('pt-BR') : '?';
+  }
+
+  // Ícone da conta: a imagem escolhida ou a inicial do apelido sobre a cor da vaga.
+  function avatar(slot, nickname, url, opts) {
+    opts = opts || {};
+    var node = el(opts.button ? 'button' : 'span', 'avatar' + (opts.size ? ' avatar--' + opts.size : '') + (url ? ' has-image' : ''));
+    if (opts.button) node.type = 'button';
+    node.dataset.slot = slot;
+    if (url) {
+      var img = el('img');
+      img.alt = '';
+      img.src = url;
+      node.appendChild(img);
+    } else {
+      node.appendChild(document.createTextNode(initial(nickname)));
+    }
+    if (opts.status) {
+      var dot = el('span', 'avatar-dot ' + statusInfo(opts.status).dot);
+      dot.setAttribute('aria-hidden', 'true');
+      node.appendChild(dot);
+    }
+    if (!opts.button) node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  // Lê a imagem escolhida. GIF fica como está (mantém a animação, até 2 MB); os outros
+  // formatos são recortados no centro e reduzidos para 256 px (imagens pequenas, como sprites,
+  // são ampliadas para 128 px sem borrar).
+  var ICON_MAX = 2 * 1024 * 1024;
+  function processIconFile(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file) return reject('Nenhuma imagem escolhida.');
+      if (!/^image\//.test(file.type)) return reject('Escolha uma imagem PNG, JPG, GIF ou WEBP.');
+      var isGif = file.type === 'image/gif';
+      if (isGif && file.size > ICON_MAX) return reject('O GIF passa de 2 MB. Escolha um menor.');
+      if (file.size > 20 * 1024 * 1024) return reject('A imagem passa de 20 MB.');
+      var reader = new FileReader();
+      reader.onerror = function () { reject('Não foi possível ler a imagem.'); };
+      reader.onload = function () {
+        var url = reader.result;
+        if (isGif) return resolve(url);
+        var img = new Image();
+        img.onerror = function () { reject('Formato de imagem não suportado.'); };
+        img.onload = function () {
+          var side = Math.min(img.naturalWidth, img.naturalHeight);
+          if (!side) return reject('Imagem vazia.');
+          var small = side < 128;
+          var size = small ? 128 : Math.min(256, side);
+          var canvas = el('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          var g = canvas.getContext('2d');
+          g.imageSmoothingEnabled = !small;
+          g.imageSmoothingQuality = 'high';
+          g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+          var out = canvas.toDataURL('image/png');
+          if (out.length > ICON_MAX * 1.37) return reject('A imagem ficou grande demais.');
+          resolve(out);
+        };
+        img.src = url;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---------------------------------------------------------------- trilho lateral
+  function renderRail(s) {
+    var railKey = JSON.stringify([s.layout, s.focused, s.freeSlot, s.accounts.map(function (a) {
+      return [a.slot, a.nickname, a.status, iconUrl(a) ? a.icon : ''];
+    })]);
+    if (railKey !== keys.rail) {
+      keys.rail = railKey;
       var focusedKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fk : null;
-      var tabs = $('tabs');
-      tabs.textContent = '';
+      var box = $('slots');
+      box.textContent = '';
       for (var slot = 1; slot <= s.maxAccounts; slot++) {
-        var item = el('div');
+        var item = el('div', 'rail-slot');
         item.setAttribute('role', 'listitem');
+        item.dataset.slot = slot;
         var a = account(slot);
         if (a) {
-          var t = el('button', 'pah-tab');
-          t.type = 'button';
-          t.dataset.slot = slot;
-          t.dataset.fk = 'tab-' + slot;
+          var info = statusInfo(a.status);
+          var b = avatar(slot, a.nickname, iconUrl(a), { button: true, status: a.status });
+          b.dataset.fk = 'avatar-' + slot;
           var current = s.layout === 'foco' && s.focused === slot;
-          if (current) t.setAttribute('aria-current', 'true');
-          t.title = 'Pôr ' + a.nickname + ' em destaque (Ctrl+' + slot + ')';
-          var sl = el('span', 'pah-tab__slot', 'C' + slot);
-          sl.setAttribute('aria-hidden', 'true');
-          t.appendChild(sl);
-          var text = el('span', 'pah-tab__text');
-          text.appendChild(el('span', 'pah-tab__name', a.nickname));
-          var meta = el('span', 'pah-tab__meta', (STATUS[a.status] || STATUS.loading).text);
-          meta.style.color = (STATUS[a.status] || STATUS.loading).color;
-          text.appendChild(meta);
-          t.appendChild(text);
-          t.setAttribute('aria-label', 'C' + slot + ', ' + a.nickname + ', ' + (STATUS[a.status] || STATUS.loading).text);
-          t.addEventListener('click', (function (sl2) { return function () { run('focus_account', { slot: sl2 }); }; })(slot));
-          item.appendChild(t);
+          if (current) b.setAttribute('aria-current', 'true');
+          b.setAttribute('aria-label', 'C' + slot + ', ' + a.nickname + ', ' + info.text + (current ? ', em destaque' : ''));
+          b.title = 'C' + slot + ' · ' + a.nickname + ' · ' + info.text + '\n' +
+            (current ? 'Clique para voltar à grade' : 'Clique para pôr em destaque (Ctrl+' + slot + ')') + '. Botão direito: opções.';
+          b.addEventListener('click', (function (sl, cur) {
+            return function () { run(cur ? 'set_layout' : 'focus_account', cur ? { layout: 'grade' } : { slot: sl }); };
+          })(slot, current));
+          b.addEventListener('contextmenu', (function (sl, btn) {
+            return function (e) { e.preventDefault(); var acc = account(sl); if (acc) openMenu(btn, acc, 'right'); };
+          })(slot, b));
+          item.appendChild(b);
+          item.appendChild(el('span', 'rail-slot-label', 'C' + slot)).setAttribute('aria-hidden', 'true');
         } else {
-          var e = el('div', 'pah-tab is-empty');
-          e.dataset.slot = slot;
-          var es = el('span', 'pah-tab__slot', 'C' + slot);
-          es.setAttribute('aria-hidden', 'true');
-          e.appendChild(es);
-          var et = el('span', 'pah-tab__text');
-          et.appendChild(el('span', 'pah-tab__name', 'Vaga livre'));
-          e.appendChild(et);
-          e.setAttribute('aria-label', 'C' + slot + ', vaga livre');
-          item.appendChild(e);
+          var add = el('button', 'avatar avatar--empty');
+          add.type = 'button';
+          add.dataset.slot = slot;
+          add.dataset.fk = 'avatar-add-' + slot;
+          add.innerHTML = icon('plus');
+          add.setAttribute('aria-label', 'Adicionar conta na vaga C' + slot);
+          add.title = 'Vaga C' + slot + ' livre: adicionar conta';
+          add.addEventListener('click', (function (sl, btn) { return function () { openAddDialog(sl, btn); }; })(slot, add));
+          item.appendChild(add);
+          item.appendChild(el('span', 'rail-slot-label is-free', 'C' + slot)).setAttribute('aria-hidden', 'true');
         }
-        tabs.appendChild(item);
+        box.appendChild(item);
       }
       if (focusedKey) {
-        var again = tabs.querySelector('[data-fk="' + focusedKey + '"]');
+        var again = box.querySelector('[data-fk="' + focusedKey + '"]');
         if (again) again.focus();
       }
-    }
-
-    var add = $('add-btn');
-    var full = s.freeSlot === null || s.freeSlot === undefined;
-    var addKey = full ? 'full' : 'free-' + s.freeSlot;
-    if (addKey !== keys.add) {
-      keys.add = addKey;
-      add.innerHTML = full ? '' : icon('plus');
-      add.appendChild(document.createTextNode(full ? 'Limite de 4 contas' : 'Adicionar conta'));
-      add.disabled = full;
-      $('add-hint').hidden = !full;
     }
 
     var grade = s.layout !== 'foco';
     $('btn-grade').setAttribute('aria-pressed', grade ? 'true' : 'false');
     $('btn-foco').setAttribute('aria-pressed', grade ? 'false' : 'true');
-    $('btn-foco').disabled = n === 0;
-
-    $('bulk').hidden = n === 0;
-    var anyAudible = s.accounts.some(function (x) { return !x.muted; });
-    var muteKey = anyAudible ? 'mute' : 'unmute';
-    if (muteKey !== keys.mute) {
-      keys.mute = muteKey;
-      var m = $('mute-all');
-      m.innerHTML = icon(anyAudible ? 'muted' : 'audible');
-      m.appendChild(document.createTextNode(anyAudible ? 'Mutar todas' : 'Ativar som'));
-    }
+    $('btn-foco').disabled = s.accounts.length === 0;
+    var u = s.usage;
+    $('rail-ram').textContent = u ? fmtRam(u.ramMb) : '–';
+    $('btn-perf').setAttribute('aria-label', 'Desempenho' + (u ? ': ' + fmtRam(u.ramMb) + ' de RAM, ' + fmtCpu(u.cpuPercent) + ' de CPU, ' + fmtPct(u.gpuPercent) + ' de GPU' : ''));
   }
 
-  function renderUsage(u) {
-    $('ram').textContent = u ? fmtRam(u.ramMb) : '–';
-    $('cpu').textContent = u ? fmtCpu(u.cpuPercent) : '–';
+  function zoomText(s) {
+    var withZoom = s.accounts.filter(function (a) { return typeof a.zoom === 'number'; });
+    if (!withZoom.length) return s.gameScale === 0 ? 'Ajusta o jogo ao tamanho do quadro.' : '';
+    var first = pct(withZoom[0].zoom);
+    var same = withZoom.every(function (a) { return pct(a.zoom) === first; });
+    if (same) return 'Zoom atual: ' + first;
+    return 'Zoom atual: ' + withZoom.map(function (a) { return 'C' + a.slot + ' ' + pct(a.zoom); }).join(' · ');
   }
 
   // ---------------------------------------------------------------- vagas e molduras
@@ -243,6 +339,8 @@
     var head = el('header', 'frame-head');
     head.appendChild(badge(a.slot));
     var title = el('div', 'frame-title');
+    var url = iconUrl(a);
+    if (url) title.appendChild(avatar(a.slot, a.nickname, url, { size: 'sm' }));
     title.appendChild(el('span', 'body-strong frame-name', a.nickname));
     title.appendChild(statusBadge(a.status));
     head.appendChild(title);
@@ -255,11 +353,11 @@
       run('reload_account', { slot: a.slot });
     }, { fk: 'reload-' + a.slot }));
     if (s.layout === 'foco') {
-      tools.appendChild(iconButton(icon('grid'), 'Voltar para a grade 2×2', function () {
+      tools.appendChild(iconButton(icon('grid'), 'Voltar para a grade 2×2 (Ctrl+0)', function () {
         run('set_layout', { layout: 'grade' });
       }, { fk: 'grid-' + a.slot, cls: 'only-wide' }));
     } else {
-      tools.appendChild(iconButton(icon('focus'), 'Pôr ' + a.nickname + ' em destaque', function () {
+      tools.appendChild(iconButton(icon('focus'), 'Pôr ' + a.nickname + ' em destaque (Ctrl+' + a.slot + ')', function () {
         run('focus_account', { slot: a.slot });
       }, { fk: 'focus-' + a.slot, cls: 'only-wide' }));
     }
@@ -310,7 +408,7 @@
       chip.addEventListener('click', function () { run('focus_account', { slot: a.slot }); });
       nav.appendChild(chip);
     });
-    nav.appendChild(el('span', 'caption muted strip-hint', 'Ctrl+1…4 troca de conta'));
+    nav.appendChild(el('span', 'caption muted strip-hint', 'Ctrl+1…4 troca de conta · Ctrl+0 grade'));
     return nav;
   }
 
@@ -338,7 +436,7 @@
       c: s.cells,
       st: s.strip,
       n: s.freeSlot,
-      a: s.accounts.map(function (a) { return [a.slot, a.nickname, a.muted, a.status, a.frame]; })
+      a: s.accounts.map(function (a) { return [a.slot, a.nickname, a.muted, a.status, a.frame, iconUrl(a) ? a.icon : '']; })
     });
     if (key === keys.stage) return;
     keys.stage = key;
@@ -367,16 +465,17 @@
   function render(s) {
     if (!s) return;
     state = s;
-    renderSidebar(s);
+    ensureIcons(s);
+    renderRail(s);
     renderStage(s);
-    renderUsage(s.usage);
+    refreshLive(s);
   }
 
   // ---------------------------------------------------------------- diálogos e menu
   // Enquanto houver um aberto, o app tira os quadros do jogo da tela (o jogo continua rodando),
   // porque as webviews nativas ficariam por cima do diálogo.
   function openLayer(node, opener) {
-    layers.push({ node: node, openerKey: opener && opener.dataset ? opener.dataset.fk || opener.id : null });
+    layers.push({ node: node, openerKey: opener ? (opener.dataset && opener.dataset.fk) || opener.id : null });
     $('layer').appendChild(node);
     if (layers.length === 1) run('set_overlay', { open: true });
   }
@@ -387,6 +486,8 @@
     if (idx < 0) return;
     var entry = layers.splice(idx, 1)[0];
     node.remove();
+    if (node === (live.settings && live.settings.back)) live.settings = null;
+    if (node === (live.perf && live.perf.back)) live.perf = null;
     if (layers.length === 0) run('set_overlay', { open: false });
     if (entry.openerKey) {
       var back = document.querySelector('[data-fk="' + entry.openerKey + '"]') || $(entry.openerKey);
@@ -394,7 +495,8 @@
     }
   }
 
-  function dialogShell(slot, titleText) {
+  // headNode: o ícone da conta ou um ícone do diálogo.
+  function dialogShell(headNode, titleText) {
     var back = el('div', 'backdrop');
     var form = el('form', 'pah-panel dialog');
     form.setAttribute('role', 'dialog');
@@ -402,12 +504,19 @@
     form.setAttribute('aria-labelledby', 'dlg-title');
     form.noValidate = true;
     var head = el('div', 'dialog-head');
-    head.appendChild(badge(slot));
+    head.appendChild(headNode);
     head.appendChild(el('h2', 'pah-panel__title', titleText)).id = 'dlg-title';
     form.appendChild(head);
     back.appendChild(form);
     back.addEventListener('mousedown', function (e) { if (e.target === back) closeLayer(back); });
     return { back: back, form: form };
+  }
+
+  function dialogIcon(name) {
+    var box = el('span', 'dialog-icon');
+    box.innerHTML = icon(name);
+    box.setAttribute('aria-hidden', 'true');
+    return box;
   }
 
   function nicknameField(slot, value) {
@@ -445,11 +554,73 @@
     return p;
   }
 
+  function showError(line, msg) {
+    line.textContent = String(msg);
+    line.hidden = false;
+  }
+
+  // Escolha do ícone: prévia grande, "Escolher imagem" e "Remover imagem".
+  // change(): undefined = sem mudança, null = remover, string = imagem nova (data URL).
+  function iconPicker(slot, nickname, currentUrl, err) {
+    var change;
+    var wrap = el('div', 'icon-picker');
+    var previewBox = el('span');
+    wrap.appendChild(previewBox);
+    var side = el('div', 'icon-picker-side');
+    side.appendChild(el('span', 'hud soft', 'Ícone da conta'));
+    var row = el('div', 'row');
+    var file = el('input');
+    file.type = 'file';
+    file.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    file.hidden = true;
+    var pick = textButton('pah-btn pah-btn--sm pah-btn--blue', icon('image'), 'Escolher imagem', function () { file.click(); });
+    var remove = textButton('pah-btn pah-btn--sm pah-btn--ghost', null, 'Remover', function () {
+      change = currentUrl ? null : undefined;
+      refresh();
+    });
+    row.appendChild(pick);
+    row.appendChild(remove);
+    side.appendChild(row);
+    side.appendChild(el('span', 'caption muted', 'PNG, JPG, GIF ou WEBP. GIF animado continua animado (até 2 MB).'));
+    side.appendChild(file);
+    wrap.appendChild(side);
+
+    function shownUrl() { return change === undefined ? currentUrl : change; }
+    function refresh() {
+      previewBox.textContent = '';
+      previewBox.appendChild(avatar(slot, nicknameFn(), shownUrl(), { size: 'lg' }));
+      remove.hidden = !shownUrl();
+    }
+    var nicknameFn = function () { return nickname; };
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      processIconFile(f).then(function (url) {
+        change = url;
+        err.hidden = true;
+        refresh();
+      }, function (msg) { showError(err, msg); });
+    });
+    refresh();
+    return {
+      node: wrap,
+      change: function () { return change; },
+      setNickname: function (fn) { nicknameFn = fn; refresh(); },
+      refresh: refresh
+    };
+  }
+
   function openAddDialog(slot, opener) {
     if (slot === null || slot === undefined) return;
-    var d = dialogShell(slot, 'Nova conta na vaga C' + slot);
+    var err = errorLine();
     var nick = nicknameField(slot, '');
+    var picker = iconPicker(slot, '', null, err);
+    var d = dialogShell(badge(slot), 'Nova conta na vaga C' + slot);
     d.form.appendChild(nick.field);
+    d.form.appendChild(picker.node);
+    picker.setNickname(function () { return nick.input.value || 'Conta ' + slot; });
+    nick.input.addEventListener('input', picker.refresh);
     var steps = el('ol', 'steps');
     steps.appendChild(el('li', null, 'O Hub abre o pokeAFK no quadro da C' + slot + '.'));
     steps.appendChild(el('li', null, 'Você entra na sua conta na própria página do jogo.'));
@@ -462,18 +633,20 @@
     check.appendChild(box);
     check.appendChild(document.createTextNode('Começar com o som desligado'));
     d.form.appendChild(check);
-    var err = errorLine();
     d.form.appendChild(err);
     var acts = actionsRow('Cancelar', 'Entrar no jogo', function () { closeLayer(d.back); });
     d.form.appendChild(acts.row);
     d.form.addEventListener('submit', function (e) {
       e.preventDefault();
       acts.ok.disabled = true;
-      invoke('add_account', { slot: slot, nickname: nick.input.value, muted: box.checked }).then(function () {
+      var image = picker.change();
+      invoke('add_account', { slot: slot, nickname: nick.input.value, muted: box.checked }).then(function (used) {
+        if (typeof image !== 'string') return null;
+        return invoke('set_account_icon', { slot: used, image: image });
+      }).then(function () {
         closeLayer(d.back);
       }, function (msg) {
-        err.textContent = String(msg);
-        err.hidden = false;
+        showError(err, msg);
         acts.ok.disabled = false;
       });
     });
@@ -481,22 +654,29 @@
     nick.input.focus();
   }
 
-  function openRenameDialog(a, opener) {
-    var d = dialogShell(a.slot, 'Renomear a C' + a.slot);
-    var nick = nicknameField(a.slot, a.nickname);
-    d.form.appendChild(nick.field);
+  function openEditDialog(a, opener) {
     var err = errorLine();
+    var nick = nicknameField(a.slot, a.nickname);
+    var picker = iconPicker(a.slot, a.nickname, iconUrl(a), err);
+    var d = dialogShell(badge(a.slot), 'Editar a C' + a.slot);
+    d.form.appendChild(picker.node);
+    d.form.appendChild(nick.field);
+    picker.setNickname(function () { return nick.input.value || a.nickname; });
+    nick.input.addEventListener('input', picker.refresh);
     d.form.appendChild(err);
     var acts = actionsRow('Cancelar', 'Salvar', function () { closeLayer(d.back); });
     d.form.appendChild(acts.row);
     d.form.addEventListener('submit', function (e) {
       e.preventDefault();
       acts.ok.disabled = true;
+      var image = picker.change();
       invoke('rename_account', { slot: a.slot, nickname: nick.input.value }).then(function () {
+        if (image === undefined) return null;
+        return invoke('set_account_icon', { slot: a.slot, image: image });
+      }).then(function () {
         closeLayer(d.back);
       }, function (msg) {
-        err.textContent = String(msg);
-        err.hidden = false;
+        showError(err, msg);
         acts.ok.disabled = false;
       });
     });
@@ -506,7 +686,7 @@
   }
 
   function openConfirm(a, opener, opts) {
-    var d = dialogShell(a.slot, opts.title);
+    var d = dialogShell(avatar(a.slot, a.nickname, iconUrl(a)), opts.title);
     d.form.appendChild(el('p', null, opts.text));
     var err = errorLine();
     d.form.appendChild(err);
@@ -519,8 +699,7 @@
       invoke(opts.cmd, { slot: a.slot }).then(function () {
         closeLayer(d.back);
       }, function (msg) {
-        err.textContent = String(msg);
-        err.hidden = false;
+        showError(err, msg);
         acts.ok.disabled = false;
         acts.ok.textContent = opts.ok;
       });
@@ -529,7 +708,8 @@
     acts.row.querySelector('button').focus();
   }
 
-  function openMenu(btn, a) {
+  // side 'right': abre à direita do ícone (trilho); senão, abaixo e alinhado à direita (barra).
+  function openMenu(anchor, a, side) {
     var catcher = el('div', 'backdrop');
     catcher.style.background = 'transparent';
     var menu = el('div', 'menu pah-panel pah-panel--glass');
@@ -544,9 +724,9 @@
       menu.appendChild(b);
       return b;
     }
-    item('pencil', 'Renomear', function () { openRenameDialog(a, btn); });
+    item('pencil', 'Editar conta', function () { openEditDialog(a, anchor); });
     item('logout', 'Sair da conta', function () {
-      openConfirm(a, btn, {
+      openConfirm(a, anchor, {
         title: 'Sair da conta na C' + a.slot + '?',
         text: 'O login salvo nesta vaga é apagado e o jogo volta para a tela de entrada. A sua conta no pokeAFK não é afetada.',
         ok: 'Sair da conta',
@@ -556,9 +736,9 @@
     });
     menu.appendChild(el('div', 'menu-sep'));
     item('trash', 'Remover conta', function () {
-      openConfirm(a, btn, {
+      openConfirm(a, anchor, {
         title: 'Remover a conta da C' + a.slot + '?',
-        text: 'O apelido e o login salvo nesta vaga saem do Hub e a vaga fica livre. A sua conta no pokeAFK continua existindo.',
+        text: 'O apelido, o ícone e o login salvo nesta vaga saem do Hub e a vaga fica livre. A sua conta no pokeAFK continua existindo.',
         ok: 'Remover conta',
         busy: 'Removendo…',
         cmd: 'remove_account'
@@ -574,42 +754,220 @@
       var next = e.key === 'ArrowDown' ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
       items[next].focus();
     });
-    var r = btn.getBoundingClientRect();
-    menu.style.top = Math.min(r.bottom + 6, window.innerHeight - 200) + 'px';
-    menu.style.left = Math.max(8, r.right - 220) + 'px';
-    openLayer(catcher, btn);
+    var r = anchor.getBoundingClientRect();
+    if (side === 'right') {
+      menu.style.top = Math.max(8, Math.min(r.top, window.innerHeight - 200)) + 'px';
+      menu.style.left = (r.right + 10) + 'px';
+    } else {
+      menu.style.top = Math.min(r.bottom + 6, window.innerHeight - 200) + 'px';
+      menu.style.left = Math.max(8, r.right - 220) + 'px';
+    }
+    openLayer(catcher, anchor);
     menu.querySelector('.menu-item').focus();
+  }
+
+  // ---------------------------------------------------------------- configurações e desempenho
+  function openSettings(opener) {
+    if (live.settings) return;
+    var d = dialogShell(dialogIcon('gear'), 'Configurações');
+
+    var scale = el('section', 'section');
+    scale.appendChild(el('span', 'hud section-title', 'Escala do jogo'));
+    var seg = el('div', 'segmented');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Escala do jogo');
+    [[0, 'Auto', 'Auto: diminui o zoom quando o quadro é pequeno, para o jogo manter o layout de computador.'], [100, '100%'], [80, '80%'], [67, '67%']].forEach(function (o) {
+      var b = el('button', 'seg', o[1]);
+      b.type = 'button';
+      b.dataset.scale = o[0];
+      b.title = o[2] || 'Jogo em ' + o[1];
+      b.addEventListener('click', function () { run('set_game_scale', { scale: o[0] }); });
+      seg.appendChild(b);
+    });
+    scale.appendChild(seg);
+    var zoomNow = el('span', 'caption muted');
+    scale.appendChild(zoomNow);
+    d.form.appendChild(scale);
+
+    var all = el('section', 'section');
+    all.appendChild(el('span', 'hud section-title', 'Todas as contas'));
+    var row = el('div', 'row');
+    var mute = textButton('pah-btn pah-btn--ghost pah-btn--sm', null, 'Mutar todas', function () {
+      if (!state) return;
+      var anyAudible = state.accounts.some(function (x) { return !x.muted; });
+      run('set_all_muted', { muted: anyAudible });
+    });
+    mute.id = 'mute-all';
+    var reload = textButton('pah-btn pah-btn--blue pah-btn--sm', icon('reload'), 'Recarregar todas', function () { run('reload_all'); });
+    reload.id = 'reload-all';
+    row.appendChild(mute);
+    row.appendChild(reload);
+    all.appendChild(row);
+    d.form.appendChild(all);
+
+    var keysSec = el('section', 'section');
+    keysSec.appendChild(el('span', 'hud section-title', 'Atalhos'));
+    keysSec.appendChild(el('span', 'caption soft', 'Ctrl+1…4 põe a conta em destaque · Ctrl+0 volta para a grade · botão direito no ícone da conta abre as opções.'));
+    d.form.appendChild(keysSec);
+
+    var about = el('section', 'section');
+    about.appendChild(el('span', 'hud section-title', 'Sobre'));
+    about.appendChild(el('p', 'caption note', 'O pokeAFK permite até 4 contas por IP. O Hub só organiza as contas: não joga nem clica por você, e não mexe nas páginas do jogo.'));
+    var version = el('span', 'caption muted');
+    about.appendChild(version);
+    d.form.appendChild(about);
+
+    var acts = el('div', 'actions');
+    var close = el('button', 'pah-btn', 'Fechar');
+    close.type = 'submit';
+    acts.appendChild(close);
+    d.form.appendChild(acts);
+    d.form.addEventListener('submit', function (e) { e.preventDefault(); closeLayer(d.back); });
+
+    live.settings = { back: d.back, seg: seg, zoomNow: zoomNow, mute: mute, reload: reload, version: version };
+    openLayer(d.back, opener);
+    refreshLive(state);
+    close.focus();
+  }
+
+  function stat(label) {
+    var box = el('div', 'stat');
+    var value = el('span', 'stat-value', '–');
+    box.appendChild(value);
+    box.appendChild(el('span', 'caption muted', label));
+    return { box: box, value: value };
+  }
+
+  function openPerformance(opener) {
+    if (live.perf) return;
+    var d = dialogShell(dialogIcon('chip'), 'Desempenho');
+    var stats = el('div', 'stats');
+    var ram = stat('Memória (RAM)');
+    var cpu = stat('CPU');
+    var gpu = stat('GPU');
+    var vram = stat('Memória de vídeo');
+    stats.appendChild(ram.box);
+    stats.appendChild(cpu.box);
+    stats.appendChild(gpu.box);
+    stats.appendChild(vram.box);
+    d.form.appendChild(stats);
+    var procs = el('p', 'caption muted');
+    d.form.appendChild(procs);
+
+    var partsSec = el('section', 'section');
+    partsSec.appendChild(el('span', 'hud section-title', 'Por parte'));
+    var parts = el('ul', 'parts');
+    partsSec.appendChild(parts);
+    d.form.appendChild(partsSec);
+
+    var zoomSec = el('section', 'section');
+    zoomSec.appendChild(el('span', 'hud section-title', 'Zoom de cada vaga'));
+    var list = el('ul', 'zoom-list');
+    zoomSec.appendChild(list);
+    d.form.appendChild(zoomSec);
+
+    var acts = el('div', 'actions');
+    var close = el('button', 'pah-btn', 'Fechar');
+    close.type = 'submit';
+    acts.appendChild(close);
+    d.form.appendChild(acts);
+    d.form.addEventListener('submit', function (e) { e.preventDefault(); closeLayer(d.back); });
+
+    live.perf = { back: d.back, ram: ram.value, cpu: cpu.value, gpu: gpu.value, vram: vram.value, procs: procs, list: list, listKey: '', parts: parts };
+    openLayer(d.back, opener);
+    refreshLive(state);
+    close.focus();
+  }
+
+  // Atualiza os diálogos abertos com o estado novo (sem redesenhar o diálogo inteiro).
+  function refreshLive(s) {
+    if (!s) return;
+    var st = live.settings;
+    if (st) {
+      Array.prototype.forEach.call(st.seg.querySelectorAll('.seg'), function (b) {
+        b.setAttribute('aria-pressed', Number(b.dataset.scale) === s.gameScale ? 'true' : 'false');
+      });
+      st.zoomNow.textContent = zoomText(s);
+      var none = s.accounts.length === 0;
+      var anyAudible = s.accounts.some(function (x) { return !x.muted; });
+      st.mute.textContent = anyAudible ? 'Mutar todas' : 'Ativar som em todas';
+      st.mute.disabled = none;
+      st.reload.disabled = none;
+      st.version.textContent = 'PokeAFK Hub ' + s.version;
+    }
+    var pf = live.perf;
+    if (pf) {
+      pf.ram.textContent = s.usage ? fmtRam(s.usage.ramMb) : '–';
+      pf.cpu.textContent = s.usage ? fmtCpu(s.usage.cpuPercent) : '–';
+      pf.gpu.textContent = s.usage ? fmtPct(s.usage.gpuPercent) : '–';
+      pf.vram.textContent = s.usage ? fmtOptRam(s.usage.vramMb) : '–';
+      pf.procs.textContent = (s.usage ? s.usage.processes + ' processos. ' : '') +
+        'Medido como no Gerenciador de Tarefas: o Hub mais o navegador WebView2 que todas as contas compartilham. GPU é o motor da placa de vídeo mais usado. Atualiza a cada 5 segundos.';
+      pf.parts.textContent = '';
+      var groups = (s.usage && s.usage.groups) || [];
+      if (!groups.length) pf.parts.appendChild(el('li', 'caption muted', 'Medindo…'));
+      else {
+        var head = el('li', 'parts-head');
+        head.setAttribute('aria-hidden', 'true');
+        head.appendChild(el('span', 'caption grow'));
+        head.appendChild(el('span', 'part-bar')).style.visibility = 'hidden';
+        ['RAM', 'CPU', 'GPU'].forEach(function (t) { head.appendChild(el('span', 'caption part-num', t)); });
+        pf.parts.appendChild(head);
+      }
+      var maxRam = groups.reduce(function (m, g) { return Math.max(m, g.ramMb); }, 1);
+      groups.forEach(function (g) {
+        var li = el('li');
+        var slot = /^c([1-4])$/.exec(g.key);
+        if (slot) li.appendChild(badge(Number(slot[1]), 'sm'));
+        li.appendChild(el('span', 'caption grow', g.label + (g.processes > 1 ? ' (' + g.processes + ' processos)' : '')));
+        var bar = el('span', 'part-bar');
+        bar.setAttribute('aria-hidden', 'true');
+        var fill = el('span');
+        fill.style.width = Math.max(2, Math.round((g.ramMb / maxRam) * 100)) + '%';
+        bar.appendChild(fill);
+        li.appendChild(bar);
+        li.appendChild(el('span', 'caption part-num', fmtRam(g.ramMb)));
+        li.appendChild(el('span', 'caption part-num', fmtCpu(g.cpuPercent)));
+        li.appendChild(el('span', 'caption part-num', fmtPct(g.gpuPercent)));
+        li.setAttribute('aria-label', g.label + ': ' + fmtRam(g.ramMb) + ' de RAM, ' + fmtCpu(g.cpuPercent) + ' de CPU, ' + fmtPct(g.gpuPercent) + ' de GPU');
+        pf.parts.appendChild(li);
+      });
+      var listKey = JSON.stringify(s.accounts.map(function (a) { return [a.slot, a.nickname, a.zoom, a.status, iconUrl(a) ? a.icon : '']; }));
+      if (listKey !== pf.listKey) {
+        pf.listKey = listKey;
+        pf.list.textContent = '';
+        if (!s.accounts.length) pf.list.appendChild(el('li', 'caption muted', 'Nenhuma conta aberta.'));
+        s.accounts.forEach(function (a) {
+          var li = el('li');
+          li.appendChild(badge(a.slot, 'sm'));
+          li.appendChild(el('span', 'caption grow', a.nickname));
+          li.appendChild(statusBadge(a.status));
+          li.appendChild(el('span', 'hud', typeof a.zoom === 'number' ? pct(a.zoom) : '–'));
+          pf.list.appendChild(li);
+        });
+      }
+    }
   }
 
   // ---------------------------------------------------------------- controles fixos
   function init() {
-    $('btn-grade').innerHTML = icon('grid', 16);
-    $('btn-grade').appendChild(document.createTextNode('Grade 2×2'));
-    $('btn-foco').innerHTML = icon('single', 16);
-    $('btn-foco').appendChild(document.createTextNode('Uma conta'));
-    $('reload-all').innerHTML = icon('reload');
-    $('reload-all').appendChild(document.createTextNode('Recarregar'));
-    $('usage-icon').innerHTML = icon('chip', 15);
+    $('btn-grade').innerHTML = icon('grid');
+    $('btn-foco').innerHTML = icon('single');
+    $('btn-config').innerHTML = icon('gear');
+    $('perf-icon').innerHTML = icon('chip');
 
     $('btn-grade').addEventListener('click', function () { run('set_layout', { layout: 'grade' }); });
     $('btn-foco').addEventListener('click', function () {
       if (state && state.focused) run('focus_account', { slot: state.focused });
       else run('set_layout', { layout: 'foco' });
     });
-    $('add-btn').addEventListener('click', function () {
-      if (state) openAddDialog(state.freeSlot, $('add-btn'));
-    });
-    $('mute-all').addEventListener('click', function () {
-      if (!state) return;
-      var anyAudible = state.accounts.some(function (x) { return !x.muted; });
-      run('set_all_muted', { muted: anyAudible });
-    });
-    $('reload-all').addEventListener('click', function () { run('reload_all'); });
+    $('btn-config').addEventListener('click', function () { openSettings($('btn-config')); });
+    $('btn-perf').addEventListener('click', function () { openPerformance($('btn-perf')); });
 
-    // Setas para cima/baixo na lista de contas.
-    $('tabs').addEventListener('keydown', function (e) {
+    // Setas para cima/baixo entre os ícones das contas.
+    $('slots').addEventListener('keydown', function (e) {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-      var items = Array.prototype.slice.call($('tabs').querySelectorAll('button.pah-tab'));
+      var items = Array.prototype.slice.call($('slots').querySelectorAll('button.avatar'));
       if (!items.length) return;
       e.preventDefault();
       var i = items.indexOf(document.activeElement);
@@ -623,10 +981,14 @@
         closeLayer(layers[layers.length - 1].node);
         return;
       }
-      // Ctrl+1…4 troca a conta em destaque (com o foco no jogo, o app trata o mesmo atalho).
-      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-4]$/.test(e.key) && !layers.length) {
+      // Ctrl+1…4 põe a conta em destaque e Ctrl+0 volta para a grade (com o foco no jogo, o
+      // app trata os mesmos atalhos).
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[0-4]$/.test(e.key) && !layers.length) {
         var slot = Number(e.key);
-        if (account(slot)) {
+        if (slot === 0) {
+          e.preventDefault();
+          run('set_layout', { layout: 'grade' });
+        } else if (account(slot)) {
           e.preventDefault();
           run('focus_account', { slot: slot });
         }

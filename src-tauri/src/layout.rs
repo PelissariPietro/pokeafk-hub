@@ -5,8 +5,8 @@
 
 use crate::state::Rect;
 
-/// Largura da barra lateral (ui/style.css usa o mesmo valor em `--sidebar-w`).
-pub const SIDEBAR: f64 = 320.0;
+/// Largura do trilho lateral (ui/style.css usa o mesmo valor em `--sidebar-w`).
+pub const SIDEBAR: f64 = 72.0;
 /// Margem da área das contas (`space-3`).
 pub const PAD: f64 = 12.0;
 /// Vão entre molduras (`space-2`).

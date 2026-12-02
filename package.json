@@ -1,7 +1,7 @@
 {
   "name": "pokeafk-hub",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Gerenciador de até 4 contas do pokeAFK, cada uma na sua sessão, sem automação",
   "scripts": {
     "tauri": "tauri",

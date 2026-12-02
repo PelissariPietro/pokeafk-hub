@@ -1,7 +1,8 @@
 // Teste de ponta a ponta do PokeAFK Hub numa cópia isolada (rodado por isolated_test.ps1).
 // Mexe só na INTERFACE do Hub: adiciona 4 contas, troca grade/foco, mudo, menu, renomear,
-// sair da conta e remover. Das páginas do jogo lê apenas título, URL e o contexto do navegador
-// (para conferir que cada conta está num perfil separado). Nada é executado nas páginas do jogo.
+// sair da conta e remover. Das páginas do jogo lê apenas título, URL, o contexto do navegador
+// (para conferir que cada conta está num perfil separado) e o tamanho da tela que a página
+// enxerga (para conferir o zoom). Nada é executado nas páginas do jogo.
 // Uso: node driver_fluxo.mjs <porta> <pasta-de-saída> <pasta-do-perfil> <pid-do-app>
 import { writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -87,10 +88,10 @@ const main = async () => {
   check((await ui.evaluate(`document.querySelector('#stage h1')?.textContent`)) === 'Suas 4 vagas', 'tela "Suas 4 vagas"');
   windowShot('01-primeiro-uso.png');
 
-  // 2. Adicionar 4 contas pelo diálogo
+  // 2. Adicionar 4 contas pelo "+" do trilho
   const names = ['Ash Principal', 'Farm Kanto', 'Shiny Hunter', 'Conta reserva'];
   for (let i = 0; i < names.length; i++) {
-    log('clique em adicionar:', await click('#add-btn'));
+    log('clique em adicionar:', await click('#slots .avatar--empty'));
     await sleep(500);
     if (i === 0) await ui.shot('02-dialogo-adicionar.png');
     log('enviar:', await ui.evaluate(`(() => { const i = document.getElementById('apelido'); i.value = ${JSON.stringify(names[i])}; i.closest('form').requestSubmit(); return 'ok'; })()`));
@@ -98,7 +99,10 @@ const main = async () => {
   }
   const s1 = await waitState((s) => s.accounts.length === 4, '4 contas adicionadas', 15000);
   check(s1.freeSlot === null, 'sem vaga livre com 4 contas');
-  check((await ui.evaluate(`document.getElementById('add-btn').disabled`)) === true, 'botão "Limite de 4 contas" desativado');
+  check((await ui.evaluate(`document.querySelectorAll('#slots .avatar--empty').length`)) === 0, 'com 4 contas o trilho não mostra "+"');
+  check((await ui.evaluate(`document.querySelectorAll('#slots .rail-slot-label').length`)) === 4, 'o trilho mostra C1…C4 escritos');
+  const side = await ui.evaluate(`(() => { const s = document.getElementById('rail'); return [s.scrollHeight, s.clientHeight, s.clientWidth, innerWidth, innerHeight]; })()`);
+  check(side[0] <= side[1], `trilho cabe sem rolagem em ${side[3]}×${side[4]} (${side[0]} de ${side[1]} px, ${side[2]} px de largura)`);
   const fifth = await ui.evaluate(`window.__TAURI_INTERNALS__.invoke('add_account', { slot: null, nickname: 'quinta', muted: true }).then(() => 'aceitou', e => String(e))`);
   check(fifth === 'O pokeAFK permite até 4 contas por IP.', `5ª conta recusada pelo app ("${fifth}")`);
 
@@ -123,39 +127,112 @@ const main = async () => {
   check(folders.length === 4, `4 pastas de perfil (${folders.length})`);
   browser.ws.close();
 
+  // 4b. Escala do jogo: no Auto, o jogo enxerga ao menos 1001 px de largura (layout de
+  // computador) mesmo num quadro pequeno da grade. Leitura do tamanho via CDP, sem script.
+  const gameTarget = (await targets()).find((t) => t.type === 'page' && /^https:\/\/pokeafk\.io\//.test(t.url));
+  const game = await connect(gameTarget.webSocketDebuggerUrl);
+  const viewport = async () => (await game.send('Page.getLayoutMetrics')).result.cssLayoutViewport;
+  const sAuto = await state();
+  check(sAuto.gameScale === 0, 'escala começa em Auto');
+  let vp = await viewport();
+  log('Auto: zoom', JSON.stringify(sAuto.accounts.map((a) => a.zoom)), 'tela do jogo', vp.clientWidth, '×', vp.clientHeight);
+  check(sAuto.accounts.every((a) => a.zoom < 1), 'Auto reduz o zoom na grade');
+  check(vp.clientWidth >= 1001 && vp.clientHeight >= 521, `no Auto o jogo enxerga ${vp.clientWidth}×${vp.clientHeight} (precisa de 1001×521)`);
+  // A escala fica no modal de Configurações (os quadros saem da tela enquanto ele está aberto).
+  const closeDialog = () => ui.evaluate(`[...document.querySelectorAll('.dialog')].pop()?.requestSubmit()`);
+  log('configurações:', await click('#btn-config'));
+  await waitState((s) => s.overlay === true, 'Configurações abre como modal');
+  await sleep(500);
+  await ui.shot('03c-configuracoes.png');
+  log('escala 100%:', await click('[data-scale="100"]'));
+  await waitState((s) => s.gameScale === 100 && s.accounts.every((a) => a.zoom === 1), 'escala 100% aplicada');
+  await closeDialog();
+  await waitState((s) => s.overlay === false, 'modal fechado, quadros de volta');
+  await sleep(800);
+  vp = await viewport();
+  check(vp.clientWidth < 1001, `em 100% o jogo enxerga só o quadro (${vp.clientWidth} px)`);
+  await click('#btn-config');
+  await sleep(400);
+  await click('[data-scale="0"]');
+  await waitState((s) => s.gameScale === 0, 'de volta ao Auto');
+  await closeDialog();
+  await waitState((s) => s.overlay === false, 'modal fechado');
+  game.ws.close();
+  await sleep(1200);
+  windowShot('03b-grade-auto.png');
+
   // 5. Memória com 4 contas (média de 4 leituras)
   await sleep(10000);
   const rams = [];
   for (let i = 0; i < 4; i++) { const s = await state(); if (s.usage) rams.push(s.usage.ramMb); await sleep(5000); }
   log('uso de memória (MB):', rams.map(Math.round).join(', '), '→ média', Math.round(rams.reduce((a, b) => a + b, 0) / rams.length));
-  log('interface mostra:', await ui.evaluate(`document.querySelector('.usage').innerText`));
+  log('trilho mostra:', await ui.evaluate(`document.getElementById('rail-ram').textContent`));
 
-  // 6. Mudo por conta e "Mutar todas"
+  // 5b. Desempenho: modal com RAM, CPU e processos
+  log('desempenho:', await click('#btn-perf'));
+  await sleep(600);
+  const perf = await ui.evaluate(`[...document.querySelectorAll('.stat-value')].map(e => e.textContent)`);
+  check(Array.isArray(perf) && /(MB|GB)$/.test(perf[0]) && /%$/.test(perf[1]) && /(%|–)$/.test(perf[2]) && /(MB|GB|–)$/.test(perf[3]), `Desempenho mostra RAM, CPU, GPU e memória de vídeo (${JSON.stringify(perf)})`);  await ui.shot('05b-desempenho.png');
+  await closeDialog();
+  await waitState((s) => s.overlay === false, 'Desempenho fechado');
+
+  // 6. Mudo por conta e "Mutar todas" (em Configurações)
   log('mudo C1:', await click('[data-fk="mute-1"]'));
   await waitState((s) => s.accounts.find((a) => a.slot === 1).muted === false, 'C1 com som');
+  await click('#btn-config');
+  await sleep(400);
   log('mutar todas:', await click('#mute-all'));
   await waitState((s) => s.accounts.every((a) => a.muted), 'todas mutadas de novo');
+  await closeDialog();
+  await waitState((s) => s.overlay === false, 'Configurações fechado');
 
-  // 7. Modo foco: clique na aba da C2, depois Ctrl+3
-  log('aba C2:', await click('[data-fk="tab-2"]'));
+  // 7. Modo foco: clique no ícone da C2, Ctrl+3, clique de novo na conta em destaque, Ctrl+0
+  log('ícone C2:', await click('[data-fk="avatar-2"]'));
   await waitState((s) => s.layout === 'foco' && s.focused === 2 && s.strip, 'C2 em destaque com a faixa das outras');
   await sleep(1500);
   windowShot('04-foco-c2.png');
   await ui.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '3', ctrlKey: true, bubbles: true }))`);
   await waitState((s) => s.focused === 3, 'Ctrl+3 põe a C3 em destaque');
-  log('voltar à grade:', await click('#btn-grade'));
-  await waitState((s) => s.layout === 'grade', 'grade 2×2');
+  check((await ui.evaluate(`document.querySelector('[data-fk="avatar-3"]').getAttribute('aria-current')`)) === 'true', 'ícone da C3 marcado como em destaque');
+  await click('[data-fk="avatar-3"]');
+  await waitState((s) => s.layout === 'grade', 'clicar de novo na conta em destaque volta para a grade');
+  await click('[data-fk="avatar-1"]');
+  await waitState((s) => s.layout === 'foco' && s.focused === 1, 'C1 em destaque');
+  await ui.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', ctrlKey: true, bubbles: true }))`);
+  await waitState((s) => s.layout === 'grade', 'Ctrl+0 volta para a grade');
+  log('botão Uma conta:', await click('#btn-foco'));
+  await waitState((s) => s.layout === 'foco', 'botão "Uma conta" do trilho');
+  log('botão Grade:', await click('#btn-grade'));
+  await waitState((s) => s.layout === 'grade', 'botão "Grade 2×2" do trilho');
 
-  // 8. Menu e renomear
+  // 8. Menu pelo botão direito no ícone, e Editar conta pela barra do quadro
+  await ui.evaluate(`document.querySelector('[data-fk="avatar-1"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await sleep(500);
+  check((await ui.evaluate(`document.querySelectorAll('.menu-item').length`)) === 3, 'botão direito no ícone abre o menu da conta');
+  windowShot('05-menu-trilho.png');
+  await ui.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await waitState((s) => s.overlay === false, 'Esc fecha o menu');
   log('menu C4:', await click('[data-fk="more-4"]'));
   await sleep(800);
   check((await state()).overlay === true, 'menu aberto tira os quadros da tela');
-  windowShot('05-menu-c4.png');
-  log('renomear:', await ui.evaluate(`[...document.querySelectorAll('.menu-item')].find(b => b.textContent.includes('Renomear')).click() ?? 'ok'`));
+  log('editar:', await ui.evaluate(`[...document.querySelectorAll('.menu-item')].find(b => b.textContent.includes('Editar conta')).click() ?? 'ok'`));
   await sleep(400);
-  await ui.shot('06-renomear.png');
+  await ui.shot('06-editar-conta.png');
   await ui.evaluate(`(() => { const i = document.getElementById('apelido'); i.value = '  Reserva\\n 2  '; i.closest('form').requestSubmit(); })()`);
   await waitState((s) => s.accounts.find((a) => a.slot === 4).nickname === 'Reserva 2' && !s.overlay, 'C4 renomeada (apelido limpo) e quadros de volta');
+
+  // 8b. Ícone da conta: imagem válida aceita, arquivo disfarçado recusado
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const fake = 'data:image/png;base64,' + Buffer.from('<html><script>alert(1)</script></html>').toString('base64');
+  const bad = await ui.evaluate(`window.__TAURI_INTERNALS__.invoke('set_account_icon', { slot: 3, image: ${JSON.stringify(fake)} }).then(() => 'aceitou', e => String(e))`);
+  check(bad === 'Use uma imagem PNG, JPG, GIF ou WEBP.', `arquivo que não é imagem é recusado ("${bad}")`);
+  const okIcon = await ui.evaluate(`window.__TAURI_INTERNALS__.invoke('set_account_icon', { slot: 3, image: ${JSON.stringify(PNG)} }).then(n => n, e => 'erro: ' + e)`);
+  check(/^[0-9a-f]{32}-\d+\.png$/.test(okIcon), `ícone PNG salvo (${okIcon})`);
+  await sleep(1500);
+  check((await ui.evaluate(`!!document.querySelector('[data-fk="avatar-3"] img')`)) === true, 'ícone aparece no trilho');
+  check((await ui.evaluate(`!!document.querySelector('.frame[data-slot="3"] .avatar img')`)) === true, 'ícone aparece na barra do quadro');
+  const iconDir = join(profileDir, 'icones');
+  check(existsSync(iconDir) && readdirSync(iconDir).length === 1, 'um arquivo de ícone na pasta icones');
 
   // 9. Sair da conta (C4): apaga o login da vaga e reabre o jogo
   await click('[data-fk="more-4"]');
@@ -176,6 +253,7 @@ const main = async () => {
   let after = profileFolders();
   for (let i = 0; i < 30 && after.length !== before.length - 1; i++) { await sleep(1000); after = profileFolders(); }
   check(after.length === before.length - 1, `pasta do perfil da C3 apagada (${before.length} → ${after.length})`);
+  check(readdirSync(iconDir).length === 0, 'ícone da C3 apagado junto com a conta');
   await sleep(1500);
   windowShot('07-c3-removida.png');
   log('estado final:', JSON.stringify(s4.accounts.map((a) => [a.slot, a.nickname, a.status])));

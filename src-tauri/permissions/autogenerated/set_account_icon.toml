@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-account-icon"
+description = "Enables the set_account_icon command without any pre-configured scope."
+commands.allow = ["set_account_icon"]
+
+[[permission]]
+identifier = "deny-set-account-icon"
+description = "Denies the set_account_icon command without any pre-configured scope."
+commands.deny = ["set_account_icon"]

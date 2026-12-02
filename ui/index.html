@@ -9,46 +9,28 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<aside id="sidebar" aria-label="Controles do PokeAFK Hub">
-  <div class="brand">
-    <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-    <div class="brand-text">
-      <span class="title brand-name">PokeAFK Hub</span>
-      <span class="caption muted">Gerenciador de contas</span>
-    </div>
+<nav id="rail" aria-label="PokeAFK Hub">
+  <div class="rail-brand" title="PokeAFK Hub · gerenciador de contas">
+    <img src="logo.png" alt="PokeAFK Hub" width="40" height="40">
   </div>
 
-  <section class="side-block" aria-labelledby="contas-titulo">
-    <div class="side-head">
-      <span id="contas-titulo" class="hud soft">Suas contas</span>
-      <span id="count" class="caption muted">0 de 4</span>
-    </div>
-    <div id="tabs" role="list" aria-label="Contas"></div>
-    <button id="add-btn" type="button" class="pah-btn add-btn"></button>
-    <p id="add-hint" class="caption muted add-hint" hidden>As 4 vagas estão ocupadas. Remova uma conta para liberar a vaga.</p>
-  </section>
+  <div id="slots" class="rail-slots" role="list" aria-label="Contas"></div>
 
-  <div class="side-block" role="group" aria-labelledby="vis-titulo">
-    <span id="vis-titulo" class="hud soft">Visualização</span>
-    <div class="segmented">
-      <button id="btn-grade" type="button" class="seg" aria-pressed="true"></button>
-      <button id="btn-foco" type="button" class="seg" aria-pressed="false"></button>
-    </div>
+  <div class="rail-sep" aria-hidden="true"></div>
+
+  <div class="rail-group" role="group" aria-label="Visualização">
+    <button id="btn-grade" type="button" class="rail-btn" aria-pressed="true" aria-label="Grade 2×2" title="Grade 2×2 (Ctrl+0)"></button>
+    <button id="btn-foco" type="button" class="rail-btn" aria-pressed="false" aria-label="Uma conta em destaque" title="Uma conta em destaque (Ctrl+1…4)"></button>
   </div>
 
-  <div id="bulk" class="bulk" hidden>
-    <button id="mute-all" type="button" class="pah-btn pah-btn--ghost pah-btn--sm"></button>
-    <button id="reload-all" type="button" class="pah-btn pah-btn--blue pah-btn--sm"></button>
+  <div class="rail-bottom">
+    <button id="btn-perf" type="button" class="rail-btn rail-btn--stat" aria-haspopup="dialog" title="Desempenho">
+      <span id="perf-icon" aria-hidden="true"></span>
+      <span id="rail-ram" class="rail-stat">–</span>
+    </button>
+    <button id="btn-config" type="button" class="rail-btn" aria-haspopup="dialog" aria-label="Configurações" title="Configurações"></button>
   </div>
-
-  <div class="side-foot">
-    <p class="caption soft note">O pokeAFK permite até 4 contas por IP. Cada vaga tem login próprio e fica salva entre aberturas. O Hub só organiza as contas: ele não joga nem clica por você.</p>
-    <div class="caption muted usage">
-      <span id="usage-icon" aria-hidden="true"></span>
-      <span>Uso do app: <strong id="ram">–</strong> RAM · <strong id="cpu">–</strong> CPU</span>
-    </div>
-  </div>
-</aside>
+</nav>
 
 <main id="stage" aria-label="Contas"></main>
 <div id="frames" aria-live="off"></div>
