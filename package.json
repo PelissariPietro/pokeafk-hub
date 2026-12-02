@@ -1,0 +1,16 @@
+{
+  "name": "pokeafk-hub",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Gerenciador de até 4 contas do pokeAFK, cada uma na sua sessão, sem automação",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build --no-bundle",
+    "build:debug": "tauri build --debug --no-bundle",
+    "icon": "tauri icon assets/icon.png",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

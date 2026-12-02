@@ -1,0 +1,660 @@
+//! Webviews: a interface ("ui") e um quadro do jogo por conta ("conta-1" … "conta-4").
+//!
+//! Cada conta usa um perfil próprio do WebView2 (`profile_identifier`): cookies, armazenamento e
+//! cache separados, mas todas as contas no MESMO processo de navegador (não são 4 navegadores).
+//!
+//! Nada é injetado nas páginas do jogo. O status vem de eventos nativos do WebView2 (início e fim
+//! da navegação, título do documento e queda de processo) e o mudo é feito pelo próprio WebView2
+//! (`ICoreWebView2_8::SetIsMuted`), fora da página. As páginas do jogo não têm acesso a nenhum
+//! comando do app (não há capability para elas).
+//!
+//! Regra contra travamentos (a mesma do Twitch Watcher): nunca chamar APIs de janela/webview com o
+//! Mutex do estado travado. Calcula-se sob o lock, solta-se o lock, e só então se age. As funções
+//! que mexem em webviews rodam fora da thread principal (comandos async ou threads próprias).
+
+use crate::layout;
+use crate::state::{profile_bytes, Layout, Phase, Rect, Runtime, Shared, MAX_ACCOUNTS};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Url, WebviewUrl};
+use tauri_plugin_opener::OpenerExt;
+
+/// Mesmos argumentos para TODAS as webviews: elas compartilham um único processo de navegador
+/// (o WebView2 recusa webviews com argumentos diferentes na mesma pasta de dados).
+///
+/// Só desligam a suspensão e o estrangulamento de páginas em segundo plano ou cobertas por outras
+/// janelas: o pokeAFK é um jogo idle e precisa continuar rodando com o Hub minimizado. Não mudam
+/// a identificação do navegador nem escondem nada da página.
+const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling \
+--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+/// Argumentos finais. A porta de depuração (CDP) existe só em builds de depuração, para os
+/// testes automatizados da interface; o executável de release não tem essa opção.
+pub fn browser_args() -> &'static str {
+    static ARGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ARGS.get_or_init(|| {
+        #[cfg(debug_assertions)]
+        if let Some(port) = std::env::var("POKEAFK_HUB_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+            return format!("{BASE_BROWSER_ARGS} --remote-debugging-port={port}");
+        }
+        BASE_BROWSER_ARGS.to_string()
+    })
+}
+
+pub const GAME_URL: &str = "https://pokeafk.io/";
+/// Fundo dos quadros enquanto a página não pinta (`ink-900`).
+const BG: tauri::window::Color = tauri::window::Color(11, 22, 48, 255);
+const DEFAULT_GAME_SIZE: (f64, f64) = (960.0, 600.0);
+
+pub fn game_url() -> Url {
+    Url::parse(GAME_URL).expect("URL do jogo válida")
+}
+
+pub fn label_for(slot: u8) -> String {
+    format!("conta-{slot}")
+}
+
+fn host_is(url: &Url, domain: &str) -> bool {
+    match url.host_str() {
+        Some(h) => h == domain || h.ends_with(&format!(".{domain}")),
+        None => false,
+    }
+}
+
+/// Abre um link no navegador padrão. Só http/https: nada de arquivos locais ou outros esquemas.
+pub fn open_external(app: &AppHandle, url: &Url) {
+    if matches!(url.scheme(), "http" | "https") {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    }
+}
+
+/// O que abre dentro do quadro: o próprio jogo e as telas de login que ele usa (Google e
+/// Discord). Outros links https vão para o navegador padrão; o resto é bloqueado.
+fn frame_navigation_allowed(app: &AppHandle, url: &Url) -> bool {
+    let login_page = host_is(url, "discord.com") || matches!(url.host_str(), Some("accounts.google.com") | Some("accounts.youtube.com"));
+    match url.scheme() {
+        "about" => true,
+        "https" if host_is(url, "pokeafk.io") || login_page => true,
+        "http" | "https" => {
+            open_external(app, url);
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Só para testes: com `POKEAFK_HUB_PROFILE_DIR`, configurações, log e dados do navegador ficam
+/// nessa pasta, isolados do uso normal.
+pub fn profile_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("POKEAFK_HUB_PROFILE_DIR").map(std::path::PathBuf::from)
+}
+
+fn webview_data_dir() -> Option<std::path::PathBuf> {
+    profile_dir().map(|d| d.join("webview"))
+}
+
+pub fn debug_enabled() -> bool {
+    std::env::var("POKEAFK_HUB_DEBUG").map(|v| v == "1").unwrap_or(false)
+}
+
+/// Registro opcional para diagnóstico (só com POKEAFK_HUB_DEBUG=1). Nunca registra conteúdo
+/// das páginas do jogo, só eventos do app.
+pub fn debug_log(app: &AppHandle, line: &str) {
+    if !debug_enabled() {
+        return;
+    }
+    if let Some(dir) = profile_dir().or_else(|| app.path().app_local_data_dir().ok()) {
+        let _ = std::fs::create_dir_all(&dir);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("debug.log")) {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let _ = writeln!(f, "[{ts}] {line}");
+        }
+    }
+}
+
+fn with_profile(builder: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
+    match webview_data_dir() {
+        Some(dir) => builder.data_directory(dir),
+        None => builder,
+    }
+}
+
+/// Roda `f` numa thread própria (para não chamar APIs de webview dentro de eventos nativos).
+fn later(app: &AppHandle, f: impl FnOnce(&AppHandle) + Send + 'static) {
+    let app = app.clone();
+    std::thread::spawn(move || f(&app));
+}
+
+/// Cria a webview da interface ocupando a janela inteira (os quadros do jogo ficam por cima).
+pub fn create_ui(app: &AppHandle) -> tauri::Result<()> {
+    let window = app.get_window("main").expect("janela principal");
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+        .additional_browser_args(browser_args())
+        .background_color(BG)
+        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .disable_drag_drop_handler();
+    window.add_child(with_profile(builder), tauri::LogicalPosition::new(0.0, 0.0), size)?;
+    Ok(())
+}
+
+/// Abre o quadro do jogo de uma conta, no perfil WebView2 dela. Começa fora da tela;
+/// `apply_layout` posiciona quando a página carrega.
+pub fn open_account(app: &AppHandle, slot: u8) -> tauri::Result<()> {
+    let label = label_for(slot);
+    if app.get_webview(&label).is_some() {
+        return Ok(());
+    }
+    let (profile, muted, size) = {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let Some(acc) = st.account(slot) else { return Ok(()) };
+        let profile = profile_bytes(&acc.profile);
+        let muted = acc.muted;
+        let size = st.game_sizes.get(&slot).copied().unwrap_or(DEFAULT_GAME_SIZE);
+        st.runtime.insert(slot, Runtime { phase: Phase::Loading, load_started: Some(Instant::now()), ..Default::default() });
+        (profile, muted, size)
+    };
+    let Some(profile) = profile else { return Ok(()) };
+    let Some(window) = app.get_window("main") else {
+        return Ok(()); // app fechando
+    };
+    let nav_app = app.clone();
+    let popup_app = app.clone();
+    let title_app = app.clone();
+    // Começa em about:blank: os eventos nativos são ligados antes de o jogo começar a carregar.
+    let blank = Url::parse("about:blank").expect("about:blank");
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+        .profile_identifier(profile)
+        .additional_browser_args(browser_args())
+        .background_color(BG)
+        .on_navigation(move |url| frame_navigation_allowed(&nav_app, url))
+        .on_new_window(move |url, _| {
+            open_external(&popup_app, &url);
+            NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |_, title| on_title(&title_app, slot, title));
+    let webview = window.add_child(
+        with_profile(builder),
+        tauri::LogicalPosition::new(layout::OFFSCREEN_X, 0.0),
+        tauri::LogicalSize::new(size.0, size.1),
+    )?;
+    set_webview_muted(&webview, muted);
+    attach_native_events(app, &webview, slot);
+    let _ = webview.navigate(game_url());
+    debug_log(app, &format!("quadro aberto: C{slot}"));
+    Ok(())
+}
+
+/// Fecha o quadro e espera ele sumir (para poder reabrir com o mesmo rótulo).
+pub fn close_and_wait(app: &AppHandle, slot: u8) {
+    let label = label_for(slot);
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.close();
+    }
+    for _ in 0..40 {
+        if app.get_webview(&label).is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Recarrega o jogo. Depois de um erro, recria o quadro (a página pode ter caído).
+pub fn reload_account(app: &AppHandle, slot: u8) {
+    let failed = {
+        let st = app.state::<Shared>();
+        let st = st.0.lock().unwrap();
+        st.runtime.get(&slot).map(|r| r.phase == Phase::Failed).unwrap_or(false)
+    };
+    match app.get_webview(&label_for(slot)) {
+        Some(wv) if !failed => {
+            let _ = wv.navigate(game_url());
+        }
+        _ => {
+            close_and_wait(app, slot);
+            if let Err(e) = open_account(app, slot) {
+                debug_log(app, &format!("falha ao reabrir C{slot}: {e}"));
+            }
+        }
+    }
+    debug_log(app, &format!("recarregando: C{slot}"));
+    apply_layout(app);
+}
+
+/// "Sair da conta": apaga os dados do perfil desta vaga (cookies, armazenamento, cache) e abre
+/// o jogo de novo, numa página nova (o armazenamento de sessão da página antiga some junto).
+pub fn logout_account(app: &AppHandle, slot: u8) -> Result<(), String> {
+    if app.get_webview(&label_for(slot)).is_none() {
+        open_account(app, slot).map_err(|e| e.to_string())?;
+    }
+    let wv = app.get_webview(&label_for(slot)).ok_or("Quadro da conta não encontrado.")?;
+    let cleared = clear_profile_data(&wv);
+    debug_log(app, &format!("sair da conta C{slot}: dados apagados={cleared}"));
+    close_and_wait(app, slot);
+    open_account(app, slot).map_err(|e| e.to_string())?;
+    apply_layout(app);
+    if cleared {
+        Ok(())
+    } else {
+        Err("Não foi possível apagar o login desta vaga. Tente de novo.".into())
+    }
+}
+
+/// Apaga os dados do perfil WebView2 do quadro e espera terminar.
+fn clear_profile_data(webview: &tauri::Webview) -> bool {
+    #[cfg(windows)]
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let _ = webview.with_webview(move |pw| unsafe {
+            use webview2_com::ClearBrowsingDataCompletedHandler;
+            use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile2, ICoreWebView2_13};
+            use windows_core::Interface;
+            let done = tx.clone();
+            let started = (|| -> windows_core::Result<()> {
+                let core = pw.controller().CoreWebView2()?;
+                let profile = core.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile2>()?;
+                profile.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+                    let _ = done.send(result.is_ok());
+                    Ok(())
+                })))
+            })();
+            if started.is_err() {
+                let _ = tx.send(false);
+            }
+        });
+        rx.recv_timeout(Duration::from_secs(15)).unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        webview.clear_all_browsing_data().is_ok()
+    }
+}
+
+/// Apaga a pasta do perfil de uma conta removida. O navegador demora um pouco a soltar o
+/// perfil depois que o quadro fecha; se não der, fica anotado para a próxima abertura.
+pub fn remove_profile_with_retry(app: &AppHandle, profile: String, attempts: u32) {
+    let Some(id) = profile_bytes(&profile) else { return };
+    for attempt in 1..=attempts {
+        std::thread::sleep(Duration::from_millis(1500));
+        match tauri::async_runtime::block_on(app.remove_profile(id)) {
+            Ok(()) => {
+                debug_log(app, &format!("perfil apagado ({attempt}ª tentativa)"));
+                forget_pending_removal(app, &profile);
+                return;
+            }
+            Err(e) => debug_log(app, &format!("perfil ainda em uso ({attempt}ª tentativa): {e}")),
+        }
+    }
+    let st = app.state::<Shared>();
+    let mut st = st.0.lock().unwrap();
+    if !st.settings.pending_profile_removals.contains(&profile) {
+        st.settings.pending_profile_removals.push(profile);
+        st.save_settings();
+    }
+}
+
+fn forget_pending_removal(app: &AppHandle, profile: &str) {
+    let st = app.state::<Shared>();
+    let mut st = st.0.lock().unwrap();
+    let before = st.settings.pending_profile_removals.len();
+    st.settings.pending_profile_removals.retain(|p| p != profile);
+    if st.settings.pending_profile_removals.len() != before {
+        st.save_settings();
+    }
+}
+
+/// Põe uma conta em destaque (modo "Uma conta") e passa o teclado para o jogo dela.
+pub fn focus_account(app: &AppHandle, slot: u8) -> Result<(), String> {
+    {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        if st.account(slot).is_none() {
+            return Err("Não há conta nessa vaga.".into());
+        }
+        st.settings.layout = Layout::Foco;
+        st.settings.focused = Some(slot);
+        st.save_settings();
+    }
+    apply_layout(app);
+    if let Some(wv) = app.get_webview(&label_for(slot)) {
+        let _ = wv.set_focus();
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ eventos nativos
+
+fn navigation_started(app: &AppHandle, slot: u8, id: u64) {
+    {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let rt = st.runtime.entry(slot).or_default();
+        rt.phase = Phase::Loading;
+        rt.load_started = Some(Instant::now());
+        rt.nav_id = Some(id);
+    }
+    later(app, apply_layout);
+}
+
+fn navigation_completed(app: &AppHandle, slot: u8, id: u64, success: bool, canceled: bool, code: i32) {
+    let phase = {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let rt = st.runtime.entry(slot).or_default();
+        if rt.nav_id != Some(id) {
+            return; // conclusão de uma navegação substituída por outra
+        }
+        rt.nav_id = None;
+        rt.phase = if success {
+            rt.loaded_at = Some(Instant::now());
+            Phase::Loaded
+        } else if canceled && rt.loaded_at.is_some() {
+            Phase::Loaded // cancelada (ex.: download): a página anterior continua lá
+        } else {
+            Phase::Failed
+        };
+        rt.phase
+    };
+    if phase == Phase::Failed {
+        debug_log(app, &format!("C{slot}: a página não carregou (erro {code})"));
+    } else {
+        debug_log(app, &format!("C{slot}: página carregada"));
+    }
+    later(app, apply_layout);
+}
+
+fn process_failed(app: &AppHandle, slot: u8, kind: i32) {
+    {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let rt = st.runtime.entry(slot).or_default();
+        rt.phase = Phase::Failed;
+        rt.nav_id = None;
+    }
+    debug_log(app, &format!("C{slot}: processo da página caiu (tipo {kind})"));
+    later(app, apply_layout);
+}
+
+fn on_title(app: &AppHandle, slot: u8, title: String) {
+    {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let rt = st.runtime.entry(slot).or_default();
+        if rt.title == title {
+            return;
+        }
+        rt.title = title.chars().take(200).collect();
+    }
+    debug_log(app, &format!("C{slot}: título mudou"));
+    later(app, emit_state);
+}
+
+/// Liga os eventos nativos do WebView2 deste quadro: navegação (Carregando/Erro), queda do
+/// processo da página (Erro) e os atalhos Ctrl+1…4 do Hub. Nada disso roda dentro da página.
+fn attach_native_events(app: &AppHandle, webview: &tauri::Webview, slot: u8) {
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let _ = webview.with_webview(move |pw| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::*;
+            use webview2_com::{
+                AcceleratorKeyPressedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+                ProcessFailedEventHandler,
+            };
+            use windows_core::BOOL;
+
+            let controller = pw.controller();
+            let Ok(core) = controller.CoreWebView2() else { return };
+            let mut token = 0i64;
+
+            // O tratamento de navegação do Tauri (política de links) roda antes deste, porque
+            // foi registrado na criação: aqui uma navegação bloqueada já chega cancelada.
+            let a = app.clone();
+            let _ = core.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut cancel = BOOL::default();
+                    args.Cancel(&mut cancel)?;
+                    if cancel.as_bool() {
+                        return Ok(());
+                    }
+                    let mut id = 0u64;
+                    args.NavigationId(&mut id)?;
+                    navigation_started(&a, slot, id);
+                    Ok(())
+                })),
+                &mut token,
+            );
+
+            let a = app.clone();
+            let _ = core.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut ok = BOOL::default();
+                    args.IsSuccess(&mut ok)?;
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    args.WebErrorStatus(&mut status)?;
+                    let mut id = 0u64;
+                    args.NavigationId(&mut id)?;
+                    let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+                    navigation_completed(&a, slot, id, ok.as_bool(), canceled, status.0);
+                    Ok(())
+                })),
+                &mut token,
+            );
+
+            let a = app.clone();
+            let _ = core.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ProcessFailedKind(&mut kind)?;
+                    let page_down = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
+                    if page_down {
+                        process_failed(&a, slot, kind.0);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+
+            // Ctrl+1…4 com o teclado dentro do jogo: troca a conta em destaque. Só esses quatro
+            // atalhos são tratados pelo Hub; todo o resto do teclado vai para o jogo.
+            let a = app.clone();
+            let _ = controller.add_AcceleratorKeyPressed(
+                &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+                    let Some(args) = args else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                    args.KeyEventKind(&mut kind)?;
+                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                        return Ok(());
+                    }
+                    let mut vk = 0u32;
+                    args.VirtualKey(&mut vk)?;
+                    if !(0x31..=0x34).contains(&vk) {
+                        return Ok(());
+                    }
+                    let down = |k: u16| GetKeyState(k as i32) < 0;
+                    if !down(VK_CONTROL.0) || down(VK_MENU.0) || down(VK_SHIFT.0) {
+                        return Ok(());
+                    }
+                    let target = (vk - 0x30) as u8;
+                    if target > MAX_ACCOUNTS {
+                        return Ok(());
+                    }
+                    args.SetHandled(true)?;
+                    later(&a, move |app| {
+                        let _ = focus_account(app, target);
+                    });
+                    Ok(())
+                })),
+                &mut token,
+            );
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, webview, slot);
+    }
+}
+
+/// Mudo pelo próprio WebView2: a página continua tocando normalmente, só o som não sai.
+pub fn set_webview_muted(webview: &tauri::Webview, muted: bool) {
+    #[cfg(windows)]
+    {
+        let _ = webview.with_webview(move |pw| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
+            use windows_core::Interface;
+            if let Ok(core) = pw.controller().CoreWebView2() {
+                if let Ok(core8) = core.cast::<ICoreWebView2_8>() {
+                    let _ = core8.SetIsMuted(muted);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (webview, muted);
+    }
+}
+
+pub fn set_muted(app: &AppHandle, slot: u8, muted: bool) {
+    if let Some(wv) = app.get_webview(&label_for(slot)) {
+        set_webview_muted(&wv, muted);
+    }
+}
+
+// ------------------------------------------------------------------ layout e estado
+
+/// Serializa os reposicionamentos pedidos por várias threads. Nunca roda na thread principal.
+static LAYOUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Reposiciona a interface e os quadros conforme o tamanho da janela, o modo (grade/foco), o
+/// estado de cada página e os diálogos abertos.
+pub fn apply_layout(app: &AppHandle) {
+    let _guard = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(window) = app.get_window("main") else { return };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+    let win_w = size.width as f64 / scale;
+    let win_h = size.height as f64 / scale;
+    if win_w < 200.0 || win_h < 150.0 {
+        return; // janela minimizada: mantém tudo como está (e rodando)
+    }
+    if let Some(ui) = app.get_webview("ui") {
+        let _ = ui.set_bounds(to_bounds(Rect { x: 0.0, y: 0.0, w: win_w, h: win_h }));
+    }
+
+    let plan: Vec<(u8, Rect)> = {
+        let st = app.state::<Shared>();
+        let mut st = st.0.lock().unwrap();
+        let stage = layout::stage(win_w, win_h);
+        let slots = st.slots();
+        let mut frames: HashMap<u8, Rect> = HashMap::new();
+        let mut cells = Vec::new();
+        let mut strip = None;
+        let focused = st.focused_slot();
+        match (st.settings.layout, focused) {
+            (Layout::Foco, Some(f)) => {
+                let others = slots.len() > 1;
+                let main = layout::focus_main(stage, others);
+                cells.push((f, main));
+                frames.insert(f, main);
+                if others {
+                    strip = Some(layout::strip(stage));
+                }
+            }
+            _ => {
+                for slot in 1..=MAX_ACCOUNTS {
+                    let cell = layout::grid_cell(stage, slot);
+                    cells.push((slot, cell));
+                    if slots.contains(&slot) {
+                        frames.insert(slot, cell);
+                    }
+                }
+            }
+        }
+        // Quem fica fora da tela no modo foco usa o tamanho do quadro em destaque, para o
+        // jogo não se redesenhar ao trocar de conta.
+        let main_size = focused
+            .and_then(|f| frames.get(&f))
+            .map(|fr| layout::game_rect(*fr))
+            .map(|g| (g.w, g.h));
+        let mut plan = Vec::new();
+        for slot in slots {
+            let shows_game = st.runtime.get(&slot).map(|r| r.shows_game()).unwrap_or(false);
+            let target = match frames.get(&slot) {
+                Some(frame) => {
+                    let g = layout::game_rect(*frame);
+                    st.game_sizes.insert(slot, (g.w, g.h));
+                    if shows_game && !st.overlay {
+                        g
+                    } else {
+                        layout::offscreen(g.w, g.h)
+                    }
+                }
+                None => {
+                    let (w, h) = main_size.or_else(|| st.game_sizes.get(&slot).copied()).unwrap_or(DEFAULT_GAME_SIZE);
+                    layout::offscreen(w, h)
+                }
+            };
+            plan.push((slot, target));
+        }
+        st.stage = stage;
+        st.frames = frames;
+        st.cells = cells;
+        st.strip = strip;
+        plan
+    };
+
+    for (slot, rect) in plan {
+        if let Some(wv) = app.get_webview(&label_for(slot)) {
+            let _ = wv.set_bounds(to_bounds(rect));
+        }
+    }
+    emit_state(app);
+}
+
+fn to_bounds(r: Rect) -> tauri::Rect {
+    tauri::Rect {
+        position: tauri::Position::Logical(tauri::LogicalPosition::new(r.x, r.y)),
+        size: tauri::Size::Logical(tauri::LogicalSize::new(r.w, r.h)),
+    }
+}
+
+/// Envia o estado atual só para a interface (as páginas do jogo não recebem nada).
+pub fn emit_state(app: &AppHandle) {
+    let snapshot = {
+        let st = app.state::<Shared>();
+        let st = st.0.lock().unwrap();
+        st.snapshot()
+    };
+    let _ = app.emit_to(EventTarget::webview("ui"), "state", snapshot);
+}
+
+/// Abre os quadros de todas as contas salvas e tenta apagar perfis pendentes de remoção.
+pub fn start_all(app: &AppHandle) {
+    let (slots, pending) = {
+        let st = app.state::<Shared>();
+        let st = st.0.lock().unwrap();
+        (st.slots(), st.settings.pending_profile_removals.clone())
+    };
+    for slot in slots {
+        if let Err(e) = open_account(app, slot) {
+            debug_log(app, &format!("falha ao abrir C{slot}: {e}"));
+        }
+    }
+    apply_layout(app);
+    for profile in pending {
+        remove_profile_with_retry(app, profile, 1);
+    }
+}

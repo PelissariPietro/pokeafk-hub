@@ -1,0 +1,8 @@
+Pixel Operator (PixelOperator-Regular.ttf, PixelOperator-Bold.ttf)
+Autor: Jayvee Enaguas (HarvettFox96)
+Licença: Creative Commons Zero (CC0 1.0 Universal), domínio público.
+https://creativecommons.org/publicdomain/zero/1.0/
+Fonte: https://www.dafont.com/pixel-operator.font
+
+Usada nos títulos, botões e HUD do PokeAFK Hub. A fonte "GBA Normal" do site do pokeAFK não é
+usada, porque a licença dela é desconhecida.

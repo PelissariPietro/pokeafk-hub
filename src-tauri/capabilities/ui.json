@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ui",
+  "description": "Interface local do app (barra lateral e molduras). É a única webview com acesso a comandos. As páginas do jogo (conta-1 … conta-4) não têm capability nenhuma: não chamam comando algum do app.",
+  "local": true,
+  "webviews": ["ui"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-state",
+    "allow-add-account",
+    "allow-rename-account",
+    "allow-remove-account",
+    "allow-logout-account",
+    "allow-set-muted",
+    "allow-set-all-muted",
+    "allow-reload-account",
+    "allow-reload-all",
+    "allow-set-layout",
+    "allow-focus-account",
+    "allow-set-overlay"
+  ]
+}

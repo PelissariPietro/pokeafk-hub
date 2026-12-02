@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-all-muted"
+description = "Enables the set_all_muted command without any pre-configured scope."
+commands.allow = ["set_all_muted"]
+
+[[permission]]
+identifier = "deny-set-all-muted"
+description = "Denies the set_all_muted command without any pre-configured scope."
+commands.deny = ["set_all_muted"]

@@ -1,0 +1,151 @@
+/* PokeAFK Hub — componentes em CSS puro, sobre as variáveis de tokens.css.
+   Prefixo pah- (PokeAFK Hub). Sem React: cada componente é uma classe. */
+
+/* ---------- Botão 3D (o "botão de jogo" do site) ---------- */
+.pah-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 20px 2px;
+  border: 3px solid var(--edge);
+  border-radius: var(--radius-md);
+  background: var(--gold);
+  color: var(--gold-ink);
+  font-family: var(--font-pixel);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  box-shadow: var(--shadow-btn-gold);
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s ease;
+  -webkit-font-smoothing: none;
+}
+.pah-btn:hover { filter: brightness(1.07); }
+.pah-btn:active { transform: translateY(3px); box-shadow: var(--shadow-btn-pressed); }
+.pah-btn:focus-visible { outline: none; box-shadow: var(--shadow-btn-gold), var(--shadow-focus); }
+.pah-btn:disabled { filter: grayscale(0.7) brightness(0.8); cursor: not-allowed; transform: none; }
+.pah-btn--blue { background: var(--blue); color: var(--ink-900); box-shadow: var(--shadow-btn-blue); }
+.pah-btn--blue:focus-visible { box-shadow: var(--shadow-btn-blue), var(--shadow-focus); }
+.pah-btn--ghost { background: #ffffff14; color: var(--white); border-color: #ffffff55; box-shadow: none; }
+.pah-btn--ghost:active { box-shadow: none; }
+.pah-btn--sm { min-height: 34px; padding: 0 12px 2px; font-size: 15px; border-width: 2px; }
+.pah-btn svg { width: 18px; height: 18px; flex: none; }
+
+/* ---------- Botão de ícone (barra de cada conta e barra lateral) ---------- */
+.pah-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--ink-800);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.pah-icon-btn:hover { background: var(--glass-hover); color: var(--white); }
+.pah-icon-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.pah-icon-btn[aria-pressed="true"] { border-color: var(--gold-soft); color: var(--gold-soft); }
+.pah-icon-btn svg { width: 18px; height: 18px; }
+
+/* ---------- Painel ---------- */
+.pah-panel {
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--ink-800);
+  color: var(--text);
+  box-shadow: var(--shadow-panel);
+}
+.pah-panel--glass {
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.pah-panel__title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-pixel);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 26px;
+  color: var(--white);
+  text-shadow: var(--pixel-title);
+}
+
+/* ---------- Aba de conta (C1–C4) ---------- */
+.pah-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: 500 15.5px/1.3 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.pah-tab:hover { background: var(--glass-hover); }
+.pah-tab:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.pah-tab[aria-selected="true"] { border-color: var(--gold-soft); background: var(--ink-700); }
+.pah-tab__slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--slot, var(--slot-1));
+  color: var(--ink-900);
+  font: 700 16px/1 var(--font-pixel);
+}
+.pah-tab__text { display: flex; flex-direction: column; min-width: 0; }
+.pah-tab__name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pah-tab__meta { font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.pah-tab[data-slot="1"] { --slot: var(--slot-1); }
+.pah-tab[data-slot="2"] { --slot: var(--slot-2); }
+.pah-tab[data-slot="3"] { --slot: var(--slot-3); }
+.pah-tab[data-slot="4"] { --slot: var(--slot-4); }
+
+/* ---------- Status ---------- */
+.pah-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--ink-900);
+  color: var(--text-soft);
+  font: 500 13px/18px var(--font-sans);
+  white-space: nowrap;
+}
+.pah-status::before { content: ""; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--text-muted); }
+.pah-status--ok { color: var(--green-soft); border-color: #48c87866; }
+.pah-status--ok::before { background: var(--green); }
+.pah-status--loading { color: var(--gold-soft); border-color: #ffd36a55; }
+.pah-status--loading::before { background: var(--gold-soft); }
+.pah-status--error { color: var(--red-soft); border-color: #e3404b88; }
+.pah-status--error::before { background: var(--red); }
+
+/* ---------- Título pixel ---------- */
+.pah-display {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 40px;
+  color: var(--white);
+  text-shadow: var(--pixel-title);
+  -webkit-font-smoothing: none;
+}

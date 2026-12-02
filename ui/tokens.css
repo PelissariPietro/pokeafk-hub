@@ -1,0 +1,31 @@
+/* PokeAFK Hub — tokens do design system do projeto.
+   Derivados do CSS público de pokeafk.io e da Pokepédia. Não edite à mão sem atualizar o design system. */
+@font-face { font-family: "Pixel Operator"; src: url("fonts/PixelOperator-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Pixel Operator"; src: url("fonts/PixelOperator-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+:root {
+  --ink-900: #0b1630; --ink-800: #12214a; --ink-700: #18264f;
+  --glass: rgba(8, 20, 54, 0.74); --glass-hover: rgba(36, 70, 150, 0.55);
+  --line: #2b3f7c; --line-soft: rgba(146, 186, 255, 0.2); --edge: #10183a;
+  --text: #e8f0ff; --text-soft: #b9c6ea; --text-muted: #8fa3c9; --white: #f8f8f8;
+  --gold: #f8d030; --gold-deep: #a8780b; --gold-soft: #ffd36a; --gold-ink: #241a02;
+  --blue: #4c9bff; --blue-deep: #2266d8; --link: #8cc4ff;
+  --green: #48c878; --green-soft: #6be39a; --red: #e3404b; --red-soft: #ff8a7a;
+  --slot-1: #ffcc33; --slot-2: #4f93ff; --slot-3: #b57bff; --slot-4: #b9c4d2;
+  --shadow-btn-gold: inset 0 -4px 0 #a8780b, inset 0 3px 0 #ffffff70, 0 4px 0 #10183a;
+  --shadow-btn-blue: inset 0 -4px 0 #2266d8, inset 0 3px 0 #ffffff70, 0 4px 0 #10183a;
+  --shadow-btn-pressed: inset 0 -2px 0 #00000040, inset 0 2px 0 #ffffff70, 0 1px 0 #10183a;
+  --shadow-panel: inset 0 0 0 2px #2b3f7c, 0 6px 0 #00000055;
+  --shadow-focus: 0 0 0 3px #4c9bff;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px; --radius-pill: 99px;
+  --pixel-title: 2px 2px 0 #10183a;
+  --font-pixel: "Pixel Operator", "Segoe UI", sans-serif;
+  --font-sans: "Segoe UI", "Noto Sans", system-ui, -apple-system, Arial, sans-serif;
+}
+.display { font-family: var(--font-pixel); font-size: 40px; line-height: 40px; font-weight: 700; }
+.title { font-family: var(--font-pixel); font-size: 24px; line-height: 26px; font-weight: 700; }
+.button { font-family: var(--font-pixel); font-size: 18px; line-height: 18px; font-weight: 700; }
+.hud { font-family: var(--font-pixel); font-size: 16px; line-height: 18px; font-weight: 400; }
+.body { font-family: var(--font-sans); font-size: 15.5px; line-height: 23px; font-weight: 500; }
+.body-strong { font-family: var(--font-sans); font-size: 15.5px; line-height: 23px; font-weight: 700; }
+.caption { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 500; }
