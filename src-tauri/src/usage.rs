@@ -244,6 +244,39 @@ mod win {
     }
 }
 
+
+/// PID do processo principal do navegador WebView2 do app (o que precisa terminar antes de
+/// outro Hub abrir a mesma pasta de dados).
+pub fn browser_pid(app: &AppHandle) -> Option<u32> {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_KIND_BROWSER;
+        win::basic_infos(app).into_iter().find(|(_, kind)| *kind == COREWEBVIEW2_PROCESS_KIND_BROWSER).map(|(pid, _)| pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+/// Espera um processo terminar. `true` se ele saiu (ou já não existia) dentro do prazo.
+pub fn wait_exit(pid: u32, timeout: Duration) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return true };
+        let done = WaitForSingleObject(handle, timeout.as_millis().min(u32::MAX as u128) as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(handle);
+        done
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, timeout);
+        true
+    }
+}
 /// Uso da placa de vídeo pelos contadores de desempenho do Windows ("GPU Engine" e "GPU Process
 /// Memory"), os mesmos da coluna GPU do Gerenciador de Tarefas.
 #[cfg(windows)]

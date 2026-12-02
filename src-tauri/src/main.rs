@@ -3,6 +3,7 @@
 
 mod accounts;
 mod commands;
+mod instance;
 mod layout;
 mod monitor;
 mod state;
@@ -11,6 +12,10 @@ mod usage;
 use tauri::{Manager, WindowEvent};
 
 fn main() {
+    // Uma instância por pasta de dados: se o Hub já está aberto, traz a janela dele e sai.
+    if !instance::acquire() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(state::Shared::default())
@@ -71,11 +76,19 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o PokeAFK Hub")
         .run(|app, event| {
-            // Fechar a janela principal encerra o app inteiro.
+            // Fechar a janela principal encerra o app inteiro, em ordem: espera o navegador do
+            // WebView2 terminar antes de sair (ver accounts::shutdown).
             if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
-                if label == "main" && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
-                    accounts::debug_log(app, "janela principal fechada: encerrando");
-                    app.exit(0);
+                if label == "main" {
+                    match event {
+                        WindowEvent::CloseRequested { api, .. } => {
+                            api.prevent_close();
+                            let app = app.clone();
+                            std::thread::spawn(move || accounts::shutdown(&app));
+                        }
+                        WindowEvent::Destroyed => app.exit(0),
+                        _ => {}
+                    }
                 }
             }
         });

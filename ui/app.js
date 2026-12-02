@@ -48,7 +48,9 @@
     logout: '<path d="M10 4H4v16h6"></path><path d="m14 8 4 4-4 4M18 12H9"></path>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6"></path><path d="m6 7 1 13h10l1-13M9 7V4h6v3"></path>',
     image: '<rect x="3" y="4" width="18" height="16"></rect><path d="m3 17 5-5 4 4 3-3 6 6"></path><rect x="14" y="7" width="3" height="3"></rect>',
-    screen: '<rect x="3" y="5" width="18" height="14"></rect><path d="M12 9v6M9 12h6"></path>'
+    screen: '<rect x="3" y="5" width="18" height="14"></rect><path d="M12 9v6M9 12h6"></path>',
+    sun: '<rect x="8" y="8" width="8" height="8"></rect><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"></path>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"></path>'
   };
   var MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="10" width="4" height="4"></rect><rect x="10" y="10" width="4" height="4"></rect><rect x="17" y="10" width="4" height="4"></rect></svg>';
 
@@ -287,6 +289,16 @@
         var again = box.querySelector('[data-fk="' + focusedKey + '"]');
         if (again) again.focus();
       }
+    }
+
+    // Atalho de tema no trilho: no escuro mostra o sol (mudar para claro); no claro, a lua.
+    var light = s.theme === 'claro';
+    if (keys.theme !== s.theme) {
+      keys.theme = s.theme;
+      var tb = $('btn-theme');
+      tb.innerHTML = icon(light ? 'moon' : 'sun');
+      tb.setAttribute('aria-label', light ? 'Mudar para o tema escuro' : 'Mudar para o tema claro');
+      tb.title = light ? 'Tema escuro' : 'Tema claro';
     }
 
     var grade = s.layout !== 'foco';
@@ -982,6 +994,9 @@
       else run('set_layout', { layout: 'foco' });
     });
     $('btn-config').addEventListener('click', function () { openSettings($('btn-config')); });
+    $('btn-theme').addEventListener('click', function () {
+      run('set_theme', { theme: state && state.theme === 'claro' ? 'escuro' : 'claro' });
+    });
     $('btn-perf').addEventListener('click', function () { openPerformance($('btn-perf')); });
 
     // Setas para cima/baixo entre os ícones das contas.

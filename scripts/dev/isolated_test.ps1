@@ -18,12 +18,8 @@ $env:POKEAFK_HUB_DEBUG = '1'
 $env:POKEAFK_HUB_DEVTOOLS_PORT = "$Port"
 $env:POKEAFK_HUB_PROFILE_DIR = $profileDir
 $p = Start-Process -FilePath $Exe -PassThru
-node $Driver $Port $OutDir $profileDir $p.Id $Extra 2>&1 | Out-File -Encoding utf8 (Join-Path $OutDir 'driver.log')
-
-# Fecha a janela principal desta cópia pelo processo, não pelo título (o Hub do usuário pode
-# estar aberto ao mesmo tempo).
-$null = $p.Refresh()
 Add-Type -Namespace PAH -Name U -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -36,8 +32,15 @@ $cb = [PAH.U+EnumProc]{ param($h, $l)
   $wp = 0; [void][PAH.U]::GetWindowThreadProcessId($h, [ref]$wp)
   if ($wp -eq $targetPid) { $sb = New-Object System.Text.StringBuilder 256; [void][PAH.U]::GetWindowText($h, $sb, 256); if ($sb.ToString() -eq 'PokeAFK Hub') { $script:mainHwnd = $h } }
   return $true }
-[void][PAH.U]::EnumWindows($cb, [IntPtr]::Zero)
+for ($i = 0; $i -lt 40 -and $script:mainHwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; [void][PAH.U]::EnumWindows($cb, [IntPtr]::Zero) }
 "janela_principal_encontrada=" + ($script:mainHwnd -ne [IntPtr]::Zero)
+# Fora da área visível da tela: a cópia continua desenhando (e os prints com PrintWindow funcionam),
+# mas ninguém clica nela sem querer enquanto o roteiro roda. SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE.
+[void][PAH.U]::SetWindowPos($script:mainHwnd, [IntPtr]::Zero, -6000, 0, 0, 0, 0x0015)
+node $Driver $Port $OutDir $profileDir $p.Id $Extra 2>&1 | Out-File -Encoding utf8 (Join-Path $OutDir 'driver.log')
+
+# Fecha a janela principal desta cópia pelo processo, não pelo título (o Hub do usuário pode
+# estar aberto ao mesmo tempo).
 [void][PAH.U]::PostMessage($script:mainHwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
 $closed = $p.WaitForExit(15000)
 Start-Sleep -Seconds 6

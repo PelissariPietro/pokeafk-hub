@@ -791,6 +791,40 @@ pub fn start_all(app: &AppHandle) {
     }
 }
 
+
+/// Fecha o Hub em ordem: some com a janela na hora, fecha os quadros e a interface e espera o
+/// navegador do WebView2 terminar antes de encerrar o processo. Sem isso, o navegador podia
+/// continuar vivo por um tempo depois do Hub, e um Hub aberto logo em seguida (mesma pasta de
+/// dados) colidia com ele e abria em branco.
+pub fn shutdown(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    debug_log(app, "janela principal fechada: encerrando");
+    if let Some(window) = app.get_window("main") {
+        let _ = window.hide();
+    }
+    let browser = crate::usage::browser_pid(app);
+    let slots = {
+        let st = app.state::<Shared>();
+        let st = st.0.lock().unwrap();
+        st.slots()
+    };
+    for slot in slots {
+        close_and_wait(app, slot);
+    }
+    if let Some(ui) = app.get_webview("ui") {
+        let _ = ui.close();
+    }
+    if let Some(pid) = browser {
+        let started = Instant::now();
+        let exited = crate::usage::wait_exit(pid, Duration::from_secs(10));
+        debug_log(app, &format!("navegador {}: {:.1}s", if exited { "encerrado" } else { "ainda vivo, saindo mesmo assim" }, started.elapsed().as_secs_f64()));
+    }
+    app.exit(0);
+}
 #[cfg(test)]
 mod tests {
     use super::*;
