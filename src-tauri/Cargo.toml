@@ -1,6 +1,6 @@
 [package]
 name = "pokeafk-hub"
-version = "1.0.0"
+version = "1.1.0"
 description = "Gerenciador de até 4 contas do pokeAFK, cada uma na sua sessão, sem automação"
 edition = "2021"
 publish = false
